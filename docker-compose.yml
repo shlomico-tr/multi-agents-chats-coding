@@ -1,0 +1,12 @@
+services:
+  chat-app:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./agents.yaml:/app/agents.yaml
+    environment:
+      - AGENTS_CONFIG=/app/agents.yaml
+    # On macOS, use host.docker.internal to reach meridian running on the host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
