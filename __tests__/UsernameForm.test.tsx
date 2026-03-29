@@ -64,8 +64,8 @@ describe('UsernameForm', () => {
   });
 
   describe('responsive centering styles', () => {
-    it('has a wrapper class that centers the form using flexbox or margin auto', () => {
-      expect(cssContent).toMatch(/\.wrapper\s*\{[^}]*(display:\s*flex|margin:\s*0\s+auto)[^}]*\}/s);
+    it('centers the form horizontally using margin auto', () => {
+      expect(cssContent).toMatch(/\.form\s*\{[^}]*margin:\s*0\s+auto[^}]*\}/s);
     });
 
     it('constrains form width with max-width and uses full available width', () => {
