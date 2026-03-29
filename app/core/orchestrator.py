@@ -135,6 +135,7 @@ class WorkflowOrchestrator:
         spec_content = generate_callback(workflow_id, workflow.description)
         log.info(f"[{workflow_id[:8]}] Spec generated: {len(spec_content)} chars")
         self._artifacts.save_artifact(workflow_id, ArtifactType.SPEC, spec_content)
+        self._emit_message(workflow_id, AgentRole.PRODUCT, spec_content)
         self._pm.close_lane(workflow_id)
         self._pm.advance_stage(workflow_id, WorkflowStage.SPEC_UNDER_REVIEW)
         log.info(f"[{workflow_id[:8]}] Spec generation complete -> SPEC_UNDER_REVIEW")
@@ -191,6 +192,7 @@ class WorkflowOrchestrator:
         self._pm.open_lane(workflow_id, "plan_generation", [AgentRole.ARCHITECT])
         plan_content = generate_callback(workflow_id, spec_content or "")
         self._artifacts.save_artifact(workflow_id, ArtifactType.PLAN, plan_content)
+        self._emit_message(workflow_id, AgentRole.ARCHITECT, plan_content)
         self._pm.close_lane(workflow_id)
         self._pm.advance_stage(workflow_id, WorkflowStage.PLAN_UNDER_REVIEW)
         return plan_content
@@ -280,6 +282,15 @@ class WorkflowOrchestrator:
                 self._storage.save_task(task)
 
         self._artifacts.save_artifact(workflow_id, ArtifactType.TASKS, raw)
+        task_summary = "\n".join(
+            f"**Phase {p.get('phase_order', '?')}: {p.get('phase', 'Untitled')}** — "
+            + ", ".join(t.get("title", "?") for t in p.get("tasks", []))
+            for p in phases_data
+        )
+        self._emit_message(
+            workflow_id, AgentRole.PM,
+            f"Task breakdown generated ({len(phases_data)} phases):\n\n{task_summary}",
+        )
         self._pm.close_lane(workflow_id)
         self._pm.advance_stage(workflow_id, WorkflowStage.TASKS_UNDER_REVIEW)
         return phases_data
@@ -528,6 +539,11 @@ class WorkflowOrchestrator:
 
         self._pm.open_lane(workflow_id, "final_qa", [AgentRole.QA])
         passed = qa_callback(workflow_id, all_tasks, artifacts_dir)
+        result_label = "PASSED" if passed else "FAILED"
+        self._emit_message(
+            workflow_id, AgentRole.QA,
+            f"**Final QA Review: {result_label}**",
+        )
         self._pm.close_lane(workflow_id)
 
         if passed:

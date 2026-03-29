@@ -51,10 +51,15 @@ class EventLog:
     def __init__(self, storage=None) -> None:
         self._events: list[WorkflowEvent] = []
         self._storage = storage
+        self._on_append = None
 
     def set_storage(self, storage) -> None:
         """Set the storage backend for persisting events."""
         self._storage = storage
+
+    def set_on_append(self, callback) -> None:
+        """Register callback(event) fired each time an event is appended."""
+        self._on_append = callback
 
     def append(self, event: WorkflowEvent) -> None:
         self._events.append(event)
@@ -62,7 +67,12 @@ class EventLog:
             try:
                 self._storage.save_event(event)
             except Exception:
-                pass  # Don't break the pipeline if event persistence fails
+                pass
+        if self._on_append is not None:
+            try:
+                self._on_append(event)
+            except Exception:
+                pass
 
     def get_events(self, workflow_id: str) -> list[WorkflowEvent]:
         return [e for e in self._events if e.workflow_id == workflow_id]

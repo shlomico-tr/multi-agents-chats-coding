@@ -51,6 +51,37 @@ cli_runner = CLIRunner()
 traffic_store = TrafficStore("workflow.db")
 handlers = AgentHandlers(AgentHandlerConfig(), prompts, cli_runner, memory_manager, traffic_store)
 
+
+def _on_agent_thinking(workflow_id: str | None, agent: str | None, step: str | None = None):
+    """Broadcast a thinking indicator to all connected WebSocket clients."""
+    payload = {
+        "type": "agent_thinking",
+        "workflow_id": workflow_id,
+        "agent": agent,
+        "step": step,
+    }
+    if _loop and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast(payload), _loop)
+
+
+handlers.set_on_thinking(_on_agent_thinking)
+
+
+def _on_event_appended(event):
+    """Broadcast new message events to WebSocket clients immediately."""
+    from app.core.events import EventType
+    if event.event_type == EventType.MESSAGE_EMITTED:
+        payload = {
+            "type": "new_message",
+            "workflow_id": event.workflow_id,
+            "agent": event.agent.value if event.agent else None,
+        }
+        if _loop and _loop.is_running():
+            asyncio.run_coroutine_threadsafe(broadcast(payload), _loop)
+
+
+event_log.set_on_append(_on_event_appended)
+
 active_workflow_threads: dict[str, threading.Thread] = {}
 workflow_status: dict[str, dict] = {}
 
@@ -312,8 +343,17 @@ async def get_traffic_detail(traffic_id: str):
 @app.get("/api/traffic-match/{workflow_id}")
 async def match_traffic(workflow_id: str, agent: str = "", ts: float = 0):
     """Find traffic entry closest to a message timestamp + agent."""
-    entry = traffic_store.find_by_timestamp(workflow_id, agent, ts, window_seconds=60)
+    entry = traffic_store.find_by_timestamp(workflow_id, agent, ts, window_seconds=300)
     return entry or {"error": "No matching traffic entry found"}
+
+
+@app.get("/api/traffic-chain/{group_id}")
+async def get_traffic_chain(group_id: str):
+    """Return all entries in a 3-step flow chain, ordered chronologically."""
+    entries = traffic_store.get_by_group(group_id)
+    if not entries:
+        return {"error": "No chain found"}
+    return {"entries": entries}
 
 
 # ── Legacy chat API (preserved) ──────────────────────────────────

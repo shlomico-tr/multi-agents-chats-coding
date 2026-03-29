@@ -1,0 +1,7 @@
+.circle {
+  border-radius: 50%;
+  border: 2px solid #333;
+  text-align: center;
+  overflow: hidden;
+  word-break: break-word;
+}

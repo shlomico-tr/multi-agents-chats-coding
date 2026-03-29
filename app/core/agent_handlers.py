@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid as _uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -16,7 +17,7 @@ class _RateLimitError(Exception):
     pass
 
 from app.core.agent_prompts import AgentPrompts, STAGE_PROMPT_MAP
-from app.core.cli_runner import CLIRunner
+from app.core.cli_runner import CLIRunner, REVIEW_TOOLS
 from app.core.memory import MemoryManager
 from app.core.models import AgentRole, TaskNode, WorkflowStage
 from app.core.traffic_store import TrafficStore
@@ -26,20 +27,17 @@ meridian_log = logging.getLogger("meridian.traffic")
 
 _REVIEW_FORMAT_INSTRUCTION = (
     "\n\nCRITICAL RULES FOR REVIEWING:\n"
-    "1. You MUST go through EVERY item in your review checklist and explicitly state PASS or FAIL for each.\n"
-    "2. For EACH item, write 1-2 sentences explaining your reasoning.\n"
-    "3. If you find ANY issues (even minor), your response MUST start with 'NOT APPROVED' as the very first word, "
-    "followed by your full checklist evaluation and list of issues with severity.\n"
-    "4. You may ONLY start with 'APPROVED' when every single checklist item genuinely passes with zero issues.\n"
-    "5. Be thorough: suggest concrete improvements even for simple projects. "
-    "Every spec/plan can be tightened — find at least one area to improve.\n"
-    "6. Do NOT rubber-stamp. A quick 'APPROVED' with no analysis is a review failure."
+    "1. Go through EVERY item in your review checklist — state PASS or FAIL for each with 1-2 sentences.\n"
+    "2. If you find Critical or Major issues, start with 'NOT APPROVED' then list issues with severity.\n"
+    "3. If only Minor issues exist that don't block implementation, you MAY approve: 'APPROVED' with notes.\n"
+    "4. When ALL items genuinely pass, say 'APPROVED' with your checklist summary.\n"
+    "5. Do NOT rubber-stamp — always show your checklist evaluation. But DO approve when the artifact is sound.\n"
+    "6. Focus on real technical issues, not style nitpicks. If the project is simple, the review can be concise."
 )
 
 _REVIEW_REMINDER = (
-    "\n\n[REMINDER: Go through your full review checklist item by item. "
-    "State PASS/FAIL for each with reasoning. Start with APPROVED or NOT APPROVED as the very first word. "
-    "Do NOT rubber-stamp — find real issues or confirm each checklist item passes.]"
+    "\n\n[REMINDER: Start with APPROVED or NOT APPROVED as the very first word. "
+    "Show your checklist evaluation. Approve when sound — reject only for Critical/Major issues.]"
 )
 
 
@@ -72,6 +70,14 @@ class AgentHandlers:
         self._cli = cli_runner
         self._memory = memory
         self._traffic = traffic_store or TrafficStore()
+        self._on_thinking: Callable[[str | None, str | None, str | None], None] | None = None
+
+    def set_on_thinking(self, cb: Callable[[str | None, str | None, str | None], None]) -> None:
+        """Register callback(workflow_id, agent, step) fired when an LLM call starts.
+
+        step is one of: None (legacy), "generating_prompt", "executing", "summarizing".
+        """
+        self._on_thinking = cb
 
     # ── Meridian HTTP helper (Anthropic SSE streaming) ──────────────
 
@@ -83,6 +89,8 @@ class AgentHandlers:
         *,
         workflow_id: str | None = None,
         agent: str | None = None,
+        source: str = "meridian",
+        group_id: str | None = None,
     ) -> str:
         """Send a messages request to the Meridian proxy (Anthropic API format).
 
@@ -111,6 +119,12 @@ class AgentHandlers:
             f"{'='*80}"
         )
 
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, None)
+            except Exception:
+                pass
+
         t_start = _time.monotonic()
         for attempt in range(1, max_retries + 1):
             try:
@@ -127,6 +141,8 @@ class AgentHandlers:
                     response=content,
                     duration_ms=duration_ms,
                     status="ok",
+                    source=source,
+                    group_id=group_id,
                 )
                 return content
             except _RateLimitError:
@@ -145,6 +161,8 @@ class AgentHandlers:
                     response="",
                     duration_ms=duration_ms,
                     status=f"error: {e}",
+                    source=source,
+                    group_id=group_id,
                 )
                 if attempt == max_retries:
                     raise
@@ -223,6 +241,11 @@ class AgentHandlers:
         prompt: str,
         role: AgentRole,
         context_files: list[str] | None = None,
+        *,
+        tools_override: list[str] | None = None,
+        workflow_id: str | None = None,
+        agent: str | None = None,
+        group_id: str | None = None,
     ) -> tuple[bool, str]:
         """Run a Claude CLI command and return (success, output).
 
@@ -230,18 +253,177 @@ class AgentHandlers:
             prompt: Full prompt to pass to claude -p.
             role: Agent role (determines allowed tools).
             context_files: Optional files to include.
+            tools_override: If provided, overrides the role's default tool list.
+            workflow_id: For traffic recording.
+            agent: For traffic recording.
+            group_id: For linking to a 3-step chain.
 
         Returns:
             (success, output) tuple.
         """
-        log.info(f"CLI call: role={role.value}, prompt_len={len(prompt)}, files={context_files}")
-        result = self._cli.run_claude(prompt, role, context_files)
+        tools_used = tools_override or self._cli.allowed_tools.get(role, [])
+        log.info(f"CLI call: role={role.value}, prompt_len={len(prompt)}, files={context_files}, tools={tools_used}")
+        result = self._cli.run_claude(prompt, role, context_files, tools_override=tools_override)
         success = result["exit_code"] == 0
         output = result["stdout"] or result["stderr"] or "(no output)"
         log.info(f"CLI result: exit={result['exit_code']}, duration={result['duration_ms']}ms, output_len={len(output)}")
         if not success:
             log.warning(f"CLI FAILED: {output[:500]}")
+
+        self._traffic.record(
+            workflow_id=workflow_id,
+            agent=agent,
+            model="claude-code-cli",
+            system_prompt=prompt,
+            messages=[{"tools": tools_used, "role": role.value, "context_files": context_files or []}],
+            response=output,
+            duration_ms=result["duration_ms"],
+            status="ok" if success else f"error: exit_code={result['exit_code']}",
+            source="claude_code",
+            group_id=group_id,
+        )
+
         return success, output
+
+    # ── 3-step flow: Meridian → Claude Code → Meridian ───────────────
+
+    _PROMPT_GEN_SYSTEM = (
+        "You are a prompt engineer. Your job is to take a task description and its full "
+        "context, then write a precise, self-contained prompt for Claude Code — a CLI-based "
+        "AI agent that can Read files, Write files, Edit files, and run Bash commands on the "
+        "local codebase.\n\n"
+        "Rules:\n"
+        "1. Output ONLY the prompt text. No explanation, no meta-commentary.\n"
+        "2. Embed all relevant context (specs, plans, messages) directly in the prompt so "
+        "Claude Code can execute without external lookups.\n"
+        "3. Be specific about what Claude Code should produce and in what format.\n"
+        "4. If the task involves reviewing or analyzing, instruct Claude Code to read the "
+        "relevant files and provide detailed findings."
+    )
+
+    _FORMAT_INSTRUCTIONS: dict[str, str] = {
+        "markdown": (
+            "Format your final response as clean, well-structured Markdown. "
+            "Include all relevant sections with proper headings."
+        ),
+        "review": (
+            "You MUST start your response with either APPROVED or NOT APPROVED as the very first word. "
+            "Then provide your detailed checklist evaluation. "
+            "Approve when sound — reject only for Critical/Major issues."
+        ),
+        "json": (
+            "You MUST respond with ONLY a valid JSON array. No preamble, no explanation, "
+            "no markdown fences. Just the raw JSON array starting with [ and ending with ]."
+        ),
+    }
+
+    def _call_via_claude_code(
+        self,
+        system_prompt: str,
+        messages: list[dict],
+        role: AgentRole,
+        *,
+        workflow_id: str | None = None,
+        agent: str | None = None,
+        output_format: str = "markdown",
+        context_files: list[str] | None = None,
+        is_review: bool = False,
+    ) -> str:
+        """Execute the 3-step Meridian → Claude Code → Meridian flow.
+
+        Step 1: Meridian generates a focused prompt for Claude Code.
+        Step 2: Claude Code executes with tool access.
+        Step 3: Meridian summarizes Claude Code's output.
+
+        Args:
+            system_prompt: Original agent system prompt (used for context and summarization).
+            messages: Original message list (used as context for prompt generation).
+            role: Agent role (determines CLI tool access).
+            workflow_id: Workflow ID for tracing.
+            agent: Agent name for tracing.
+            output_format: "markdown", "review", or "json".
+            context_files: Optional files to pass to Claude Code.
+            is_review: If True, use read-only tools for Claude Code.
+        """
+        group_id = str(_uuid.uuid4())
+        tools_override = REVIEW_TOOLS if is_review else None
+
+        # ── Step 1: Meridian generates a prompt for Claude Code ──
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, "generating_prompt")
+            except Exception:
+                pass
+
+        context_parts = [f"## Agent Role & System Prompt\n\n{system_prompt}"]
+        for msg in messages:
+            context_parts.append(f"\n## {msg['role'].title()} Message\n\n{msg['content']}")
+
+        format_note = self._FORMAT_INSTRUCTIONS.get(output_format, "")
+        prompt_gen_messages = [{
+            "role": "user",
+            "content": (
+                f"Write a prompt for Claude Code to accomplish the following task.\n\n"
+                f"{''.join(context_parts)}\n\n"
+                f"## Required Output Format\n\n{format_note}"
+            ),
+        }]
+
+        claude_code_prompt = self._call_meridian(
+            self._PROMPT_GEN_SYSTEM,
+            prompt_gen_messages,
+            workflow_id=workflow_id,
+            agent=f"{agent}:prompt-gen",
+            group_id=group_id,
+        )
+        log.info(f"[{agent}] Prompt generated for Claude Code: {len(claude_code_prompt)} chars")
+
+        # ── Step 2: Claude Code executes ──
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, "executing")
+            except Exception:
+                pass
+
+        _success, claude_output = self._call_cli(
+            claude_code_prompt,
+            role,
+            context_files,
+            tools_override=tools_override,
+            workflow_id=workflow_id,
+            agent=f"{agent}:cli-exec",
+            group_id=group_id,
+        )
+        log.info(f"[{agent}] Claude Code output: {len(claude_output)} chars, success={_success}")
+
+        # ── Step 3: Meridian summarizes ──
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, "summarizing")
+            except Exception:
+                pass
+
+        summary_system = system_prompt
+        format_instruction = self._FORMAT_INSTRUCTIONS.get(output_format, "")
+        summary_messages = [{
+            "role": "user",
+            "content": (
+                f"Claude Code was tasked with the following and produced the output below. "
+                f"Synthesize this into your final response.\n\n"
+                f"## Claude Code Output\n\n{claude_output}\n\n"
+                f"## Required Format\n\n{format_instruction}"
+            ),
+        }]
+
+        summary = self._call_meridian(
+            summary_system,
+            summary_messages,
+            workflow_id=workflow_id,
+            agent=f"{agent}:summary",
+            group_id=group_id,
+        )
+        log.info(f"[{agent}] Summary: {len(summary)} chars")
+        return summary
 
     # ── Spec generation (Product) ────────────────────────────────────
 
@@ -269,7 +451,11 @@ class AgentHandlers:
                     + "\n".join(wakeup["workflow_summary"])
                 )
             messages = [{"role": "user", "content": user_content}]
-            return self._call_meridian(system, messages, workflow_id=wf_id, agent="product")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.PRODUCT,
+                workflow_id=wf_id, agent="product",
+                output_format="markdown",
+            )
 
         return callback
 
@@ -309,7 +495,11 @@ class AgentHandlers:
                 ]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="architect")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.ARCHITECT,
+                workflow_id=workflow_id, agent="architect",
+                output_format="review", is_review=True,
+            )
 
         return callback
 
@@ -329,7 +519,11 @@ class AgentHandlers:
                 AgentRole.PRODUCT, "product-defend-spec"
             )
             messages = self._history_to_messages(history, AgentRole.PRODUCT)
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="product")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.PRODUCT,
+                workflow_id=workflow_id, agent="product",
+                output_format="markdown", is_review=True,
+            )
 
         return callback
 
@@ -359,7 +553,11 @@ class AgentHandlers:
                     + "\n".join(wakeup["role_memory"])
                 )
             messages = [{"role": "user", "content": user_content}]
-            return self._call_meridian(system, messages, workflow_id=wf_id, agent="architect")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.ARCHITECT,
+                workflow_id=wf_id, agent="architect",
+                output_format="markdown",
+            )
 
         return callback
 
@@ -398,7 +596,11 @@ class AgentHandlers:
                 ]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="dev")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.DEV,
+                workflow_id=workflow_id, agent="dev",
+                output_format="review", is_review=True,
+            )
 
         return callback
 
@@ -418,7 +620,11 @@ class AgentHandlers:
                 AgentRole.ARCHITECT, "architect-defend-plan"
             )
             messages = self._history_to_messages(history, AgentRole.ARCHITECT)
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="architect")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.ARCHITECT,
+                workflow_id=workflow_id, agent="architect",
+                output_format="markdown", is_review=True,
+            )
 
         return callback
 
@@ -449,7 +655,11 @@ class AgentHandlers:
                 f"## Plan\n\n{plan_content}"
             )
             messages = [{"role": "user", "content": user_content}]
-            return self._call_meridian(system, messages, workflow_id=wf_id, agent="pm")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.PM,
+                workflow_id=wf_id, agent="pm",
+                output_format="json",
+            )
 
         return callback
 
@@ -491,7 +701,11 @@ class AgentHandlers:
                     ]
                 else:
                     messages[-1]["content"] += _REVIEW_REMINDER
-                return self._call_meridian(system, messages, workflow_id=workflow_id, agent=role.value)
+                return self._call_via_claude_code(
+                    system, messages, role,
+                    workflow_id=workflow_id, agent=role.value,
+                    output_format="review", is_review=True,
+                )
 
             return callback
 
@@ -535,7 +749,10 @@ class AgentHandlers:
             if artifacts_dir and os.path.isfile(artifacts_dir):
                 context_files.append(artifacts_dir)
 
-            return self._call_cli(prompt, AgentRole.DEV, context_files or None)
+            return self._call_cli(
+                prompt, AgentRole.DEV, context_files or None,
+                workflow_id=wf_id, agent="dev",
+            )
 
         return callback
 
@@ -563,8 +780,10 @@ class AgentHandlers:
                 f"## Dev Implementation Output\n\n{dev_output}"
             )
 
-            success, output = self._call_cli(prompt, AgentRole.QA)
-            # QA pass/fail is determined by output content, not exit code
+            success, output = self._call_cli(
+                prompt, AgentRole.QA,
+                workflow_id=wf_id, agent="qa",
+            )
             passed = "FAIL" not in output.upper() and "PASS" in output.upper()
             return passed, output
 
@@ -594,7 +813,10 @@ class AgentHandlers:
                 f"## QA Bug Report\n\n{qa_feedback}"
             )
 
-            return self._call_cli(prompt, AgentRole.DEV)
+            return self._call_cli(
+                prompt, AgentRole.DEV,
+                workflow_id=wf_id, agent="dev",
+            )
 
         return callback
 
@@ -625,7 +847,11 @@ class AgentHandlers:
                     f"Respond with PASS or FAIL as the first word, followed by your assessment."
                 ),
             }]
-            response = self._call_meridian(system, messages, workflow_id=wf_id, agent="qa")
+            response = self._call_via_claude_code(
+                system, messages, AgentRole.QA,
+                workflow_id=wf_id, agent="qa",
+                output_format="review", is_review=True,
+            )
             return "FAIL" not in response.upper()[:20]
 
         return callback
@@ -655,7 +881,11 @@ class AgentHandlers:
                 }]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="product")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.PRODUCT,
+                workflow_id=workflow_id, agent="product",
+                output_format="review", is_review=True,
+            )
 
         return callback
 
@@ -672,7 +902,11 @@ class AgentHandlers:
             messages = self._history_to_messages(history, AgentRole.QA)
             if not messages:
                 messages = [{"role": "user", "content": "Provide your QA signoff assessment."}]
-            return self._call_meridian(system, messages, workflow_id=workflow_id, agent="qa")
+            return self._call_via_claude_code(
+                system, messages, AgentRole.QA,
+                workflow_id=workflow_id, agent="qa",
+                output_format="review", is_review=True,
+            )
 
         return callback
 

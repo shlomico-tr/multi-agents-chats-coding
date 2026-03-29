@@ -12,7 +12,12 @@ from app.core.models import AgentRole
 _DEFAULT_ROLE_TOOLS: dict[AgentRole, list[str]] = {
     AgentRole.DEV: ["Read", "Write", "Edit", "Bash"],
     AgentRole.QA: ["Read", "Bash"],
+    AgentRole.PRODUCT: ["Read", "Write", "Edit", "Bash"],
+    AgentRole.ARCHITECT: ["Read", "Write", "Edit", "Bash"],
+    AgentRole.PM: ["Read", "Write", "Edit", "Bash"],
 }
+
+REVIEW_TOOLS: list[str] = ["Read", "Bash"]
 
 
 class CLIRunner:
@@ -72,6 +77,7 @@ class CLIRunner:
         prompt: str,
         role: AgentRole,
         context_files: Optional[list[str]] = None,
+        tools_override: Optional[list[str]] = None,
     ) -> dict:
         """Build and execute a ``claude -p`` command with role-scoped tools.
 
@@ -82,6 +88,7 @@ class CLIRunner:
             prompt: The prompt string to pass to claude.
             role: Agent role — determines which tools are allowed.
             context_files: Optional list of file paths to include as context.
+            tools_override: If provided, overrides the role's default tool list.
 
         Returns:
             dict with keys: stdout, stderr, exit_code, duration_ms
@@ -91,7 +98,7 @@ class CLIRunner:
 
         args: list[str] = ["claude", "-p", "--output-format", "text"]
 
-        tools = self.allowed_tools.get(role)
+        tools = tools_override or self.allowed_tools.get(role)
         if tools:
             tools_csv = ",".join(tools)
             args.extend(["--allowedTools", tools_csv])

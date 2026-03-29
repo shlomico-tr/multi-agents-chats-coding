@@ -564,6 +564,50 @@
             0%, 80%, 100% { transform: scale(0); }
             40% { transform: scale(1); }
         }
+
+        .thinking-step-label {
+            font-size: 0.6875rem;
+            color: var(--text-muted);
+            margin-left: 0.25rem;
+            font-style: normal;
+        }
+
+        .chain-tabs {
+            display: flex;
+            gap: 0;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 1rem;
+        }
+
+        .chain-tab {
+            padding: 0.5rem 1rem;
+            font-size: 0.75rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: all 0.15s;
+            background: none;
+            border-top: none;
+            border-left: none;
+            border-right: none;
+        }
+
+        .chain-tab:hover { color: var(--text-secondary); }
+        .chain-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
+
+        .chain-tab .source-badge {
+            font-size: 0.625rem;
+            padding: 0.0625rem 0.375rem;
+            border-radius: 3px;
+            margin-left: 0.375rem;
+            font-weight: 400;
+        }
+        .source-badge.meridian { background: rgba(99,102,241,0.2); color: var(--accent); }
+        .source-badge.claude_code { background: rgba(156,39,176,0.2); color: var(--dev); }
+
+        .chain-panel { display: none; }
+        .chain-panel.active { display: block; }
     </style>
 </head>
 <body>
@@ -686,12 +730,20 @@
             return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
         }
 
+        let _thinkingAgent = null;
+
         function connectWS() {
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${proto}//${location.host}/ws`);
             ws.onmessage = (e) => {
                 const msg = JSON.parse(e.data);
                 if (!currentWorkflowId) return;
+
+                if (msg.type === 'agent_thinking' && msg.workflow_id === currentWorkflowId) {
+                    showThinkingBubble(msg.agent, msg.step);
+                    return;
+                }
+
                 if (msg.workflow_id && msg.workflow_id !== currentWorkflowId) {
                     if (msg.type === 'workflow_update') loadWorkflows();
                     return;
@@ -704,6 +756,48 @@
             ws.onclose = () => setTimeout(connectWS, 2000);
         }
         connectWS();
+
+        const STEP_LABELS = {
+            generating_prompt: 'Meridian generating prompt for Claude Code...',
+            executing: 'Claude Code executing...',
+            summarizing: 'Meridian summarizing results...',
+        };
+
+        function showThinkingBubble(agent, step) {
+            const cleanAgent = (agent || '').replace(/:.*/, '');
+            _thinkingAgent = cleanAgent;
+            removeThinkingBubble();
+            const area = document.getElementById('conversationArea');
+            if (!area) return;
+            const color = AGENT_COLORS[cleanAgent] || '#6366f1';
+            const label = AGENT_LABELS[cleanAgent] || '?';
+            const stepText = STEP_LABELS[step] || 'Waiting for response...';
+            const bubble = document.createElement('div');
+            bubble.id = 'thinking-bubble';
+            bubble.className = 'agent-bubble';
+            bubble.innerHTML = `
+                <div class="agent-avatar" style="background:${color}">${label}</div>
+                <div class="bubble-content">
+                    <div class="bubble-header">
+                        <span class="name" style="color:${color}">${cleanAgent}</span>
+                        <span class="time">thinking...</span>
+                    </div>
+                    <div class="bubble-body" style="color:var(--text-muted);font-style:italic">
+                        <div class="thinking-indicator"><span></span><span></span><span></span></div>
+                        ${stepText}
+                        ${step ? '<span class="thinking-step-label">(' + step.replace(/_/g, ' ') + ')</span>' : ''}
+                    </div>
+                </div>
+            `;
+            area.appendChild(bubble);
+            area.scrollTop = area.scrollHeight;
+        }
+
+        function removeThinkingBubble() {
+            const existing = document.getElementById('thinking-bubble');
+            if (existing) existing.remove();
+            _thinkingAgent = null;
+        }
 
         async function loadWorkflows() {
             const res = await fetch('/api/workflows');
@@ -846,13 +940,19 @@
 
             const wasNearBottom = isUserNearBottom(area);
 
-            if (messages.length > _prevConvLen && _prevConvLen > 0) {
-                const newMessages = messages.slice(_prevConvLen);
-                const fragment = document.createRange().createContextualFragment(
-                    newMessages.map(_renderBubble).join('')
-                );
-                area.appendChild(fragment);
+            if (messages.length > _prevConvLen) {
+                removeThinkingBubble();
+                if (_prevConvLen > 0) {
+                    const newMessages = messages.slice(_prevConvLen);
+                    const fragment = document.createRange().createContextualFragment(
+                        newMessages.map(_renderBubble).join('')
+                    );
+                    area.appendChild(fragment);
+                } else {
+                    area.innerHTML = messages.map(_renderBubble).join('');
+                }
             } else if (messages.length !== _prevConvLen) {
+                removeThinkingBubble();
                 area.innerHTML = messages.map(_renderBubble).join('');
             }
 
@@ -979,6 +1079,69 @@
             return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         }
 
+        function _renderSingleTrafficEntry(data) {
+            const msgJson = JSON.stringify(data.messages, null, 2);
+            const sourceLabel = data.source === 'claude_code' ? 'Claude Code CLI' : 'Meridian';
+            return `
+                <div class="traffic-meta">
+                    <div class="traffic-meta-item">
+                        <div class="label">Agent</div>
+                        <div class="value" style="color:${AGENT_COLORS[(data.agent||'').replace(/:.*/, '')] || 'inherit'}">${data.agent || '—'}</div>
+                    </div>
+                    <div class="traffic-meta-item">
+                        <div class="label">Source</div>
+                        <div class="value"><span class="source-badge ${data.source || 'meridian'}">${sourceLabel}</span></div>
+                    </div>
+                    <div class="traffic-meta-item">
+                        <div class="label">Model</div>
+                        <div class="value">${esc(data.model || '—')}</div>
+                    </div>
+                    <div class="traffic-meta-item">
+                        <div class="label">Duration</div>
+                        <div class="value">${data.duration_ms ? (data.duration_ms / 1000).toFixed(1) + 's' : '—'}</div>
+                    </div>
+                    <div class="traffic-meta-item">
+                        <div class="label">Status</div>
+                        <div class="value" style="color:${data.status === 'ok' ? 'var(--green)' : 'var(--red)'}">${data.status}</div>
+                    </div>
+                    <div class="traffic-meta-item">
+                        <div class="label">Timestamp</div>
+                        <div class="value">${data.created_at ? new Date(data.created_at).toLocaleTimeString() : '—'}</div>
+                    </div>
+                </div>
+
+                <div class="traffic-section">
+                    <div class="traffic-section-title">${data.source === 'claude_code' ? 'Prompt' : 'System Prompt'} <span class="badge">${(data.system_prompt || '').length} chars</span></div>
+                    <div class="traffic-pre">${esc(data.system_prompt || '(empty)')}</div>
+                </div>
+
+                <div class="traffic-section">
+                    <div class="traffic-section-title">${data.source === 'claude_code' ? 'Metadata' : 'Messages'} <span class="badge">${(data.messages || []).length} items</span></div>
+                    <div class="traffic-pre">${esc(msgJson)}</div>
+                </div>
+
+                <div class="traffic-section">
+                    <div class="traffic-section-title">${data.source === 'claude_code' ? 'Output (stdout)' : 'Response'} <span class="badge">${(data.response || '').length} chars</span></div>
+                    <div class="traffic-pre">${esc(data.response || '(empty)')}</div>
+                </div>
+            `;
+        }
+
+        function _renderChainView(entries) {
+            const TAB_NAMES = ['Prompt Generation', 'Claude Code Execution', 'Summarization'];
+            const tabs = entries.map((e, i) => {
+                const src = e.source === 'claude_code' ? 'claude_code' : 'meridian';
+                const name = TAB_NAMES[i] || `Step ${i + 1}`;
+                return `<button class="chain-tab ${i === 0 ? 'active' : ''}" onclick="switchChainTab(${i})">${name}<span class="source-badge ${src}">${src === 'claude_code' ? 'CLI' : 'LLM'}</span></button>`;
+            }).join('');
+
+            const panels = entries.map((e, i) => {
+                return `<div class="chain-panel ${i === 0 ? 'active' : ''}" data-chain-idx="${i}">${_renderSingleTrafficEntry(e)}</div>`;
+            }).join('');
+
+            return `<div class="chain-tabs">${tabs}</div>${panels}`;
+        }
+
         async function showTrafficForMessage(agent, ts) {
             const modal = document.getElementById('trafficModal');
             const body = document.getElementById('trafficBody');
@@ -999,54 +1162,30 @@
                 if (data.error) {
                     body.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:2rem">
                         No traffic data found for this message.<br>
-                        <span style="font-size:0.75rem">Traffic is only recorded for Meridian LLM calls (not CLI calls).</span>
+                        <span style="font-size:0.75rem">Traffic is recorded for both Meridian and Claude Code calls.</span>
                     </div>`;
                     return;
                 }
 
-                const msgJson = JSON.stringify(data.messages, null, 2);
-                body.innerHTML = `
-                    <div class="traffic-meta">
-                        <div class="traffic-meta-item">
-                            <div class="label">Agent</div>
-                            <div class="value" style="color:${AGENT_COLORS[data.agent] || 'inherit'}">${data.agent || '—'}</div>
-                        </div>
-                        <div class="traffic-meta-item">
-                            <div class="label">Model</div>
-                            <div class="value">${esc(data.model || '—')}</div>
-                        </div>
-                        <div class="traffic-meta-item">
-                            <div class="label">Duration</div>
-                            <div class="value">${data.duration_ms ? (data.duration_ms / 1000).toFixed(1) + 's' : '—'}</div>
-                        </div>
-                        <div class="traffic-meta-item">
-                            <div class="label">Status</div>
-                            <div class="value" style="color:${data.status === 'ok' ? 'var(--green)' : 'var(--red)'}">${data.status}</div>
-                        </div>
-                        <div class="traffic-meta-item">
-                            <div class="label">Timestamp</div>
-                            <div class="value">${data.created_at ? new Date(data.created_at).toLocaleTimeString() : '—'}</div>
-                        </div>
-                    </div>
+                if (data.group_id) {
+                    const chainRes = await fetch(`/api/traffic-chain/${data.group_id}`);
+                    const chainData = await chainRes.json();
+                    if (chainData.entries && chainData.entries.length > 1) {
+                        title.textContent = `3-Step Chain — ${agent}`;
+                        body.innerHTML = _renderChainView(chainData.entries);
+                        return;
+                    }
+                }
 
-                    <div class="traffic-section">
-                        <div class="traffic-section-title">System Prompt <span class="badge">${(data.system_prompt || '').length} chars</span></div>
-                        <div class="traffic-pre">${esc(data.system_prompt || '(empty)')}</div>
-                    </div>
-
-                    <div class="traffic-section">
-                        <div class="traffic-section-title">Messages <span class="badge">${(data.messages || []).length} items</span></div>
-                        <div class="traffic-pre">${esc(msgJson)}</div>
-                    </div>
-
-                    <div class="traffic-section">
-                        <div class="traffic-section-title">Response <span class="badge">${(data.response || '').length} chars</span></div>
-                        <div class="traffic-pre">${esc(data.response || '(empty)')}</div>
-                    </div>
-                `;
+                body.innerHTML = _renderSingleTrafficEntry(data);
             } catch(e) {
                 body.innerHTML = `<div style="color:var(--red);text-align:center;padding:2rem">Failed to load traffic: ${esc(e.message)}</div>`;
             }
+        }
+
+        function switchChainTab(idx) {
+            document.querySelectorAll('.chain-tab').forEach((t, i) => t.classList.toggle('active', i === idx));
+            document.querySelectorAll('.chain-panel').forEach((p, i) => p.classList.toggle('active', i === idx));
         }
 
         function hideTrafficModal() {
