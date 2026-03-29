@@ -1,7 +1,9 @@
 .circle {
   border-radius: 50%;
-  min-width: 150px;
-  min-height: 150px;
+  width: clamp(120px, 20vw, 300px);
+  height: clamp(120px, 20vw, 300px);
+  min-width: 120px;
+  min-height: 120px;
   display: flex;
   align-items: center;
   justify-content: center;
