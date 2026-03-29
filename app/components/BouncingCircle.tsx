@@ -46,35 +46,58 @@ interface BouncingCircleProps {
 }
 
 export default function BouncingCircle({ username }: BouncingCircleProps) {
+  const CIRCLE_DIAMETER = 120;
   const animRef = useRef<number>(0);
   const circleRef = useRef<HTMLDivElement>(null);
-  const state = useRef<AnimState>({
+  const pos = useRef<AnimState>({
     x: 0,
     y: 0,
     dx: 2,
     dy: 2,
-    diameter: 120,
+    diameter: CIRCLE_DIAMETER,
   });
+  const viewportWidth = useRef(0);
+  const viewportHeight = useRef(0);
 
   useEffect(() => {
-    const { diameter } = state.current;
-    state.current.x = Math.random() * Math.max(0, window.innerWidth - diameter);
-    state.current.y = Math.random() * Math.max(0, window.innerHeight - diameter);
+    viewportWidth.current = window.innerWidth;
+    viewportHeight.current = window.innerHeight;
+
+    const { diameter } = pos.current;
+    pos.current.x = Math.random() * Math.max(0, viewportWidth.current - diameter);
+    pos.current.y = Math.random() * Math.max(0, viewportHeight.current - diameter);
+
+    const handleResize = () => {
+      viewportWidth.current = window.innerWidth;
+      viewportHeight.current = window.innerHeight;
+      const maxX = Math.max(0, viewportWidth.current - CIRCLE_DIAMETER);
+      const maxY = Math.max(0, viewportHeight.current - CIRCLE_DIAMETER);
+      pos.current.x = Math.min(Math.max(0, pos.current.x), maxX);
+      pos.current.y = Math.min(Math.max(0, pos.current.y), maxY);
+      if (circleRef.current) {
+        circleRef.current.style.transform = `translate(${pos.current.x}px, ${pos.current.y}px)`;
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
 
     const animate = () => {
-      state.current = bounceStep(
-        state.current,
-        window.innerWidth,
-        window.innerHeight,
+      pos.current = bounceStep(
+        pos.current,
+        viewportWidth.current,
+        viewportHeight.current,
       );
       if (circleRef.current) {
-        circleRef.current.style.transform = `translate(${state.current.x}px, ${state.current.y}px)`;
+        circleRef.current.style.transform = `translate(${pos.current.x}px, ${pos.current.y}px)`;
       }
       animRef.current = requestAnimationFrame(animate);
     };
 
     animRef.current = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animRef.current);
+    return () => {
+      cancelAnimationFrame(animRef.current);
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
   return (

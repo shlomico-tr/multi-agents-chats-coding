@@ -132,6 +132,91 @@ describe('BouncingCircle', () => {
     });
   });
 
+  describe('viewport resize handling', () => {
+    let rafCallbacks: FrameRequestCallback[];
+    let rafSpy: jest.SpyInstance;
+    let cafSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      rafCallbacks = [];
+      rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+      cafSpy = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      Object.defineProperty(window, 'innerWidth', { value: 800, writable: true, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 600, writable: true, configurable: true });
+    });
+
+    afterEach(() => {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      cleanup();
+    });
+
+    it('clamps circle position within new bounds after resize to smaller viewport', () => {
+      const { container } = render(<BouncingCircle username="alice" />);
+      const circle = container.firstElementChild as HTMLElement;
+      const diameter = 120;
+
+      // Run frames to move the circle toward the far edge
+      for (let i = 0; i < 300; i++) {
+        const cb = rafCallbacks[rafCallbacks.length - 1];
+        if (cb) cb(performance.now());
+      }
+
+      // Shrink viewport significantly
+      Object.defineProperty(window, 'innerWidth', { value: 200, writable: true, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 200, writable: true, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+
+      const transform = circle.style.transform;
+      const match = transform.match(/translate\(([0-9.e+-]+)px,\s*([0-9.e+-]+)px\)/);
+      expect(match).toBeTruthy();
+      const x = parseFloat(match![1]);
+      const y = parseFloat(match![2]);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(200 - diameter);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(200 - diameter);
+    });
+
+    it('uses updated viewport dimensions in animation loop after resize', () => {
+      const { container } = render(<BouncingCircle username="alice" />);
+      const circle = container.firstElementChild as HTMLElement;
+      const diameter = 120;
+
+      // Shrink viewport
+      Object.defineProperty(window, 'innerWidth', { value: 300, writable: true, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 250, writable: true, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+
+      // Run many more frames — circle must stay within the new bounds
+      for (let i = 0; i < 500; i++) {
+        const cb = rafCallbacks[rafCallbacks.length - 1];
+        if (cb) cb(performance.now());
+      }
+
+      const transform = circle.style.transform;
+      const match = transform.match(/translate\(([0-9.e+-]+)px,\s*([0-9.e+-]+)px\)/);
+      expect(match).toBeTruthy();
+      const x = parseFloat(match![1]);
+      const y = parseFloat(match![2]);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(300 - diameter);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(250 - diameter);
+    });
+
+    it('removes resize listener on unmount', () => {
+      const removeSpy = jest.spyOn(window, 'removeEventListener');
+      const { unmount } = render(<BouncingCircle username="alice" />);
+      unmount();
+      expect(removeSpy).toHaveBeenCalledWith('resize', expect.any(Function));
+      removeSpy.mockRestore();
+    });
+  });
+
   describe('collision logic (bounceStep)', () => {
     let bounceStep: typeof import('@/app/components/BouncingCircle').bounceStep;
 
