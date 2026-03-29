@@ -1,8 +1,14 @@
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
-import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Hello World App',
+  title: 'Hello World',
+  description: 'A minimal Hello World web application',
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
