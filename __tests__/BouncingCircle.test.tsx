@@ -40,6 +40,36 @@ describe('BouncingCircle', () => {
       expect(css).toMatch(/(min-)?width:\s*120px/);
       expect(css).toMatch(/(min-)?height:\s*120px/);
     });
+
+    it('uses flexbox centering for text inside the circle', () => {
+      expect(css).toMatch(/display:\s*flex/);
+      expect(css).toMatch(/align-items:\s*center/);
+      expect(css).toMatch(/justify-content:\s*center/);
+    });
+
+    it('has WCAG AA compliant contrast (≥4.5:1) between background and text color', () => {
+      const bgMatch = css.match(/background-color:\s*(#[0-9a-fA-F]{6})/);
+      const fgMatch = css.match(/(?<![-\w])color:\s*(#[0-9a-fA-F]{6}|white)/);
+      expect(bgMatch).toBeTruthy();
+      expect(fgMatch).toBeTruthy();
+
+      const bgHex = bgMatch![1];
+      const fgHex = fgMatch![1] === 'white' ? '#ffffff' : fgMatch![1];
+
+      function relativeLuminance(hex: string) {
+        const r = parseInt(hex.slice(1, 3), 16) / 255;
+        const g = parseInt(hex.slice(3, 5), 16) / 255;
+        const b = parseInt(hex.slice(5, 7), 16) / 255;
+        const toLinear = (c: number) =>
+          c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+      }
+
+      const L1 = Math.max(relativeLuminance(bgHex), relativeLuminance(fgHex));
+      const L2 = Math.min(relativeLuminance(bgHex), relativeLuminance(fgHex));
+      const contrastRatio = (L1 + 0.05) / (L2 + 0.05);
+      expect(contrastRatio).toBeGreaterThanOrEqual(4.5);
+    });
   });
 
   describe('rAF animation lifecycle', () => {
