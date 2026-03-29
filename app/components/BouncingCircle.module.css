@@ -1,0 +1,15 @@
+.circle {
+  border-radius: 50%;
+  min-width: 120px;
+  min-height: 120px;
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+  background-color: #4f46e5;
+  color: white;
+  border: 3px solid #3730a3;
+}
