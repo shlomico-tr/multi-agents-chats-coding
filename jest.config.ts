@@ -2,7 +2,7 @@ import type { Config } from 'jest';
 
 const config: Config = {
   testEnvironment: 'jsdom',
-  testMatch: ['<rootDir>/__tests__/**/*.test.tsx'],
+  testMatch: ['<rootDir>/__tests__/**/*.test.tsx', '<rootDir>/__tests__/**/*.test.ts'],
   transform: {
     '^.+\\.(ts|tsx)$': ['@swc/jest', {
       jsc: {
