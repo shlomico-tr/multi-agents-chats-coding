@@ -9,6 +9,7 @@ test.describe('NFR-07: renders identically with JavaScript disabled', () => {
     const context = await browser.newContext({
       javaScriptEnabled: false,
       viewport: { width: 1280, height: 720 },
+      deviceScaleFactor: 1,
     });
     const page = await context.newPage();
     await page.goto(fileUrl);
