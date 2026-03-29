@@ -52,3 +52,10 @@ def test_body_element():
     assert any(
         isinstance(t, tuple) and t[0] == "body" for t in parser.tags
     ), "<body> element must be present"
+
+
+def test_no_script_tags():
+    _, parser = _parse()
+    assert not any(
+        isinstance(t, tuple) and t[0] == "script" for t in parser.tags
+    ), "No <script> tags are allowed (NFR-07)"
