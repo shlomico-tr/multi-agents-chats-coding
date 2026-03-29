@@ -59,3 +59,67 @@ def test_no_script_tags():
     assert not any(
         isinstance(t, tuple) and t[0] == "script" for t in parser.tags
     ), "No <script> tags are allowed (NFR-07)"
+
+
+def test_charset_meta():
+    _, parser = _parse()
+    meta_tags = [t for t in parser.tags if isinstance(t, tuple) and t[0] == "meta"]
+    assert any(t[1].get("charset") == "UTF-8" for t in meta_tags), \
+        '<meta charset="UTF-8"> not found in <head>'
+
+
+def test_viewport_meta():
+    _, parser = _parse()
+    meta_tags = [t for t in parser.tags if isinstance(t, tuple) and t[0] == "meta"]
+    assert any(
+        t[1].get("name") == "viewport" and
+        t[1].get("content") == "width=device-width, initial-scale=1"
+        for t in meta_tags
+    ), '<meta name="viewport" content="width=device-width, initial-scale=1"> not found in <head>'
+
+
+class _TitleCollector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._in_head = False
+        self._in_title = False
+        self.title_text = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self._in_head = True
+        elif tag == "title" and self._in_head:
+            self._in_title = True
+            self.title_text = ""
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        elif tag == "head":
+            self._in_head = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title_text = (self.title_text or "") + data
+
+
+def test_title_exists_in_head():
+    content = INDEX.read_text()
+    parser = _TitleCollector()
+    parser.feed(content)
+    assert parser.title_text is not None, "<title> element must exist inside <head>"
+
+
+def test_title_non_empty():
+    content = INDEX.read_text()
+    parser = _TitleCollector()
+    parser.feed(content)
+    assert parser.title_text and parser.title_text.strip(), "<title> must have non-empty text"
+
+
+def test_title_text_matches():
+    content = INDEX.read_text()
+    parser = _TitleCollector()
+    parser.feed(content)
+    assert parser.title_text == "Hello, World!", \
+        f'<title> text must be "Hello, World!", got "{parser.title_text}"'
