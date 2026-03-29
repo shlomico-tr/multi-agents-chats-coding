@@ -15,7 +15,7 @@
 }
 
 .error {
-  color: #dc2626;
+  color: #ef4444; /* was #dc2626 (4.13:1 on #0a0a0a); #ef4444 gives 5.30:1 — WCAG AA compliant */
   font-size: 0.875rem;
   margin: 0;
 }

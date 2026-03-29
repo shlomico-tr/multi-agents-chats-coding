@@ -100,9 +100,17 @@ export default function BouncingCircle({ username }: BouncingCircleProps) {
     };
   }, []);
 
+  const displayText = truncateUsername(username);
+  const isTruncated = displayText !== username;
+
   return (
-    <div ref={circleRef} className={styles.circle}>
-      {truncateUsername(username)}
+    <div
+      ref={circleRef}
+      className={styles.circle}
+      aria-live="polite"
+      title={isTruncated ? username : undefined}
+    >
+      {displayText}
     </div>
   );
 }

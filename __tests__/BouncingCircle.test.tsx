@@ -109,6 +109,38 @@ describe('BouncingCircle', () => {
     });
   });
 
+  describe('accessibility', () => {
+    let rafSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    });
+
+    afterEach(() => {
+      rafSpy.mockRestore();
+      cleanup();
+    });
+
+    it('has aria-live="polite" on the circle container', () => {
+      const { container } = render(<BouncingCircle username="alice" />);
+      const circle = container.firstElementChild as HTMLElement;
+      expect(circle).toHaveAttribute('aria-live', 'polite');
+    });
+
+    it('exposes full username via title when text is truncated', () => {
+      const longName = 'abcdefghijklmnopqrstuvwxyz';
+      const { container } = render(<BouncingCircle username={longName} />);
+      const circle = container.firstElementChild as HTMLElement;
+      expect(circle).toHaveAttribute('title', longName);
+    });
+
+    it('does not add title when username is not truncated', () => {
+      const { container } = render(<BouncingCircle username="alice" />);
+      const circle = container.firstElementChild as HTMLElement;
+      expect(circle).not.toHaveAttribute('title');
+    });
+  });
+
   describe('edge cases', () => {
     let rafSpy: jest.SpyInstance;
 
