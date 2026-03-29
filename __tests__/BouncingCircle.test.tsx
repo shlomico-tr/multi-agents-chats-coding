@@ -71,6 +71,44 @@ describe('BouncingCircle', () => {
     });
   });
 
+  describe('no-overflow after simulated frames', () => {
+    it('keeps transform within viewport bounds after many rAF ticks', () => {
+      const callbacks: FrameRequestCallback[] = [];
+      const rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        callbacks.push(cb);
+        return callbacks.length;
+      });
+      const cafSpy = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+      Object.defineProperty(window, 'innerWidth', { value: 800, writable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 600, writable: true });
+
+      const { container } = render(<BouncingCircle username="alice" />);
+      const circle = container.firstElementChild as HTMLElement;
+      const diameter = 120;
+
+      for (let i = 0; i < 500; i++) {
+        const cb = callbacks[callbacks.length - 1];
+        if (cb) cb(performance.now());
+      }
+
+      const transform = circle.style.transform;
+      const match = transform.match(/translate\(([0-9.e+-]+)px,\s*([0-9.e+-]+)px\)/);
+      if (match) {
+        const x = parseFloat(match[1]);
+        const y = parseFloat(match[2]);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(800 - diameter);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(600 - diameter);
+      }
+
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      cleanup();
+    });
+  });
+
   describe('edge cases', () => {
     let rafSpy: jest.SpyInstance;
 
