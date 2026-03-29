@@ -1,0 +1,27 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  max-width: 400px;
+  gap: 0.5rem;
+}
+
+.label {
+  font-weight: 600;
+}
+
+.input:focus {
+  outline: 2px solid #0070f3;
+  outline-offset: 2px;
+}
+
+.error {
+  color: #dc2626;
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.button {
+  align-self: flex-start;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+}
