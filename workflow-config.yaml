@@ -1,0 +1,546 @@
+# ============================================================================
+# SDLC Multi-Agent Workflow Engine Configuration
+# ============================================================================
+# This file defines the complete workflow pipeline: agents, phases, stage
+# transitions, review protocols, tool integrations, and memory settings.
+#
+# Source of truth references:
+#   - Agent definitions:   .cursor/agents/*.md
+#   - Skill definitions:   .cursor/skills/**/SKILL.md
+#   - Domain models:       app/core/models.py
+#   - State machine:       app/core/state_machine.py
+#   - Prompt mappings:     app/core/agent_prompts.py
+# ============================================================================
+
+workflow:
+  name: sdlc-workflow
+  version: "1.0"
+  description: >-
+    Multi-agent SDLC pipeline that orchestrates product specification, architecture
+    planning, task breakdown, development execution, quality assurance, and
+    finalization through collaborative agent discussions and approval gates.
+
+# ============================================================================
+# Agents
+# ============================================================================
+# Five specialized agents, each with assigned skills, tool access, and the
+# workflow stages in which they participate.
+# ============================================================================
+
+agents:
+
+  # ── Product Owner ────────────────────────────────────────────────────────
+  product:
+    id: product
+    display_name: Product Owner
+    avatar: "\U0001F4CB"  # 📋  P
+    color: "#4CAF50"
+    description: >-
+      Translates user requirements into clear specifications, defends specs
+      during review, and validates task breakdowns cover all product
+      requirements.
+    skills:
+      - product-spec-generation
+      - product-defend-spec
+      - product-review-tasks
+    tools:
+      meridian: true
+      claude_cli: false
+    stages:
+      - spec_in_progress
+      - spec_under_review
+      - tasks_under_review
+      - finalization
+
+  # ── Architect ────────────────────────────────────────────────────────────
+  architect:
+    id: architect
+    display_name: Architect
+    avatar: "\U0001F3D7"  # 🏗  A
+    color: "#2196F3"
+    description: >-
+      Designs the technical architecture from approved specs, reviews specs
+      for feasibility, defends plans during review, and validates task
+      breakdowns for technical completeness.
+    skills:
+      - architect-plan-generation
+      - architect-review-spec
+      - architect-defend-plan
+      - architect-review-tasks
+    tools:
+      meridian: true
+      claude_cli: false
+    stages:
+      - spec_under_review
+      - plan_in_progress
+      - plan_under_review
+      - tasks_under_review
+
+  # ── Project Manager ─────────────────────────────────────────────────────
+  pm:
+    id: pm
+    display_name: Project Manager
+    avatar: "\U0001F4CA"  # 📊  PM
+    color: "#FF9800"
+    description: >-
+      Breaks approved architecture plans into actionable development tasks
+      with clear acceptance criteria, dependencies, and effort estimates.
+    skills:
+      - pm-task-generation
+    tools:
+      meridian: true
+      claude_cli: false
+    stages:
+      - tasks_generated
+      - tasks_under_review
+
+  # ── Developer ────────────────────────────────────────────────────────────
+  dev:
+    id: dev
+    display_name: Developer
+    avatar: "\U0001F4BB"  # 💻  D
+    color: "#9C27B0"
+    description: >-
+      Implements approved tasks using Claude CLI for code generation, reviews
+      architecture plans for implementability, reviews task breakdowns, and
+      fixes bugs flagged by QA.
+    skills:
+      - dev-implement-task
+      - dev-review-plan
+      - dev-review-tasks
+      - dev-fix-bug
+    tools:
+      meridian: true
+      claude_cli: true
+    stages:
+      - plan_under_review
+      - tasks_under_review
+      - execution_in_progress
+
+  # ── QA Engineer ──────────────────────────────────────────────────────────
+  qa:
+    id: qa
+    display_name: QA Engineer
+    avatar: "\U0001F50D"  # 🔍  Q
+    color: "#F44336"
+    description: >-
+      Tests implemented tasks using Claude CLI, validates acceptance criteria,
+      and provides pass/fail verdicts with actionable feedback for failures.
+    skills:
+      - qa-test-task
+    tools:
+      meridian: false
+      claude_cli: true
+    stages:
+      - execution_in_progress
+      - quality_assurance
+      - finalization
+
+# ============================================================================
+# Phases
+# ============================================================================
+# Six sequential phases. Each phase maps to one or more WorkflowStage values,
+# lists the agents involved, the artifacts produced, and whether human or
+# multi-agent approval is required before advancing.
+# ============================================================================
+
+phases:
+
+  specification:
+    order: 1
+    display_name: Specification
+    description: >-
+      Product Owner drafts the specification; Architect reviews for technical
+      feasibility in a paired discussion.
+    stages:
+      - spec_in_progress
+      - spec_under_review
+    agents:
+      - product
+      - architect
+    artifacts:
+      - spec.md
+    approval_required: true
+
+  planning:
+    order: 2
+    display_name: Planning
+    description: >-
+      Architect produces the technical plan; Developer reviews for
+      implementability in a paired discussion.
+    stages:
+      - plan_in_progress
+      - plan_under_review
+    agents:
+      - architect
+      - dev
+    artifacts:
+      - plan.md
+    approval_required: true
+
+  task_breakdown:
+    order: 3
+    display_name: Task Breakdown
+    description: >-
+      PM generates tasks from the plan; Product, Architect, and Dev perform
+      a multi-agent review for coverage and feasibility.
+    stages:
+      - tasks_generated
+      - tasks_under_review
+    agents:
+      - pm
+      - product
+      - architect
+      - dev
+    artifacts:
+      - tasks.md
+    approval_required: true
+
+  execution:
+    order: 4
+    display_name: Execution
+    description: >-
+      Developer implements each approved task. QA may observe or assist with
+      test design during implementation.
+    stages:
+      - execution_in_progress
+    agents:
+      - dev
+      - qa
+    artifacts:
+      - implementation
+    approval_required: false
+
+  quality_assurance:
+    order: 5
+    display_name: Quality Assurance
+    description: >-
+      QA tests each implemented task. Failures cycle back to Dev for fixes
+      up to the configured max_fix_attempts.
+    stages:
+      - quality_assurance
+    agents:
+      - qa
+      - dev
+    artifacts:
+      - test_results
+    approval_required: false
+
+  finalization:
+    order: 6
+    display_name: Finalization
+    description: >-
+      Product Owner and QA perform a final sign-off. Rejection sends work
+      back to execution.
+    stages:
+      - finalization
+      - done
+    agents:
+      - product
+      - qa
+    artifacts: []
+    approval_required: true
+
+# ============================================================================
+# Stage Transitions
+# ============================================================================
+# Maps every WorkflowStage (from app/core/models.py) to its configuration:
+# primary agent, skill, action type, next stage, and optional rejection target.
+# Mirrors WORKFLOW_TRANSITIONS in app/core/state_machine.py.
+# ============================================================================
+
+stage_transitions:
+
+  spec_in_progress:
+    agent: product
+    skill: product-spec-generation
+    action: generate
+    next: spec_under_review
+    description: Product Owner generates the specification document from the project description.
+
+  spec_under_review:
+    review: spec_review
+    next: plan_in_progress
+    on_reject: spec_in_progress
+    description: Architect reviews spec; Product Owner defends. On consensus the workflow advances.
+
+  plan_in_progress:
+    agent: architect
+    skill: architect-plan-generation
+    action: generate
+    next: plan_under_review
+    description: Architect generates the technical plan from the approved specification.
+
+  plan_under_review:
+    review: plan_review
+    next: tasks_generated
+    on_reject: plan_in_progress
+    description: Developer reviews plan; Architect defends. On consensus the workflow advances.
+
+  tasks_generated:
+    agent: pm
+    skill: pm-task-generation
+    action: generate
+    next: tasks_under_review
+    description: PM breaks the approved plan into actionable tasks with acceptance criteria.
+
+  tasks_under_review:
+    review: tasks_review
+    next: execution_in_progress
+    on_reject: tasks_generated
+    description: >-
+      Multi-agent review by Product, Architect, and Dev to ensure requirement
+      coverage, technical feasibility, and implementability.
+
+  execution_in_progress:
+    agent: dev
+    skill: dev-implement-task
+    action: execute
+    next: quality_assurance
+    description: Developer implements each task using Claude CLI with coding tools.
+
+  quality_assurance:
+    agent: qa
+    skill: qa-test-task
+    action: execute
+    next: finalization
+    on_reject: execution_in_progress
+    description: QA tests each implementation. Failures trigger dev-fix-bug cycle.
+
+  finalization:
+    review: finalization_signoff
+    next: done
+    on_reject: execution_in_progress
+    description: Final sign-off by Product Owner and QA before marking the workflow complete.
+
+  done:
+    terminal: true
+    description: Workflow completed successfully. All artifacts finalized.
+
+  blocked:
+    terminal: true
+    description: Workflow is blocked and requires manual intervention to resume.
+
+  cancelled:
+    terminal: true
+    description: Workflow was cancelled. No further transitions allowed.
+
+# ============================================================================
+# Reviews
+# ============================================================================
+# Review definitions referenced by stage_transitions. Two types:
+#   - paired_discussion: one reviewer, one defender, back-and-forth rounds
+#   - multi_agent_review: multiple reviewers evaluate concurrently
+# ============================================================================
+
+reviews:
+
+  spec_review:
+    type: paired_discussion
+    description: Architect reviews specification for technical feasibility.
+    reviewer:
+      agent: architect
+      skill: architect-review-spec
+    defender:
+      agent: product
+      skill: product-defend-spec
+    max_rounds: 10
+    consensus_keyword: APPROVED
+    artifact: spec.md
+
+  plan_review:
+    type: paired_discussion
+    description: Developer reviews architecture plan for implementability.
+    reviewer:
+      agent: dev
+      skill: dev-review-plan
+    defender:
+      agent: architect
+      skill: architect-defend-plan
+    max_rounds: 10
+    consensus_keyword: APPROVED
+    artifact: plan.md
+
+  tasks_review:
+    type: multi_agent_review
+    description: >-
+      Product, Architect, and Dev each review the task breakdown from their
+      respective perspectives.
+    reviewers:
+      - agent: product
+        skill: product-review-tasks
+        focus: requirement_coverage
+      - agent: architect
+        skill: architect-review-tasks
+        focus: technical_completeness
+      - agent: dev
+        skill: dev-review-tasks
+        focus: implementability
+    max_rounds: 5
+    consensus_keyword: APPROVED
+    artifact: tasks.md
+
+  finalization_signoff:
+    type: paired_discussion
+    description: Final sign-off by Product Owner and QA.
+    reviewer:
+      agent: qa
+      skill: qa-test-task
+    defender:
+      agent: product
+      skill: product-review-tasks
+    max_rounds: 3
+    consensus_keyword: APPROVED
+    artifact: null
+
+# ============================================================================
+# Discussion Protocol
+# ============================================================================
+# Settings for all review discussions (paired and multi-agent).
+# ============================================================================
+
+discussion:
+  max_rounds: 10
+  consensus_keyword: APPROVED
+  artifact_revision_after_approval: true
+  round_timeout_seconds: 120
+  format:
+    reviewer_prefix: "REVIEWER"
+    defender_prefix: "DEFENDER"
+    approval_signal: "APPROVED"
+    revision_signal: "REVISE"
+
+# ============================================================================
+# Task Execution
+# ============================================================================
+# Controls for the dev-implement / qa-test / dev-fix-bug execution loop.
+# ============================================================================
+
+task_execution:
+  max_fix_attempts: 5
+  status_flow:
+    - pending
+    - in_progress
+    - ready_for_qa
+    - passed
+  fail_flow:
+    - qa_failed
+    - in_progress
+    - blocked
+  fix_skill: dev-fix-bug
+  test_skill: qa-test-task
+  implement_skill: dev-implement-task
+
+# ============================================================================
+# Tools
+# ============================================================================
+# External tool integrations available to agents.
+# ============================================================================
+
+tools:
+
+  meridian:
+    type: llm_proxy
+    url: http://localhost:3456/v1
+    model: max
+    temperature: 0.7
+    max_tokens: 4096
+    description: >-
+      LLM proxy for text generation tasks (spec writing, plan generation,
+      reviews, task breakdown). Used by product, architect, pm, and dev agents.
+    retry:
+      max_retries: 3
+      backoff_seconds: 2
+
+  claude_cli:
+    type: cli
+    binary: claude
+    description: >-
+      Claude Code CLI for tasks that require file system access, code
+      generation, and test execution. Used by dev and qa agents.
+    allowed_tools_by_role:
+      dev:
+        - Read
+        - Write
+        - Edit
+        - Bash
+      qa:
+        - Read
+        - Bash
+    max_turns:
+      dev_implement: 15
+      dev_fix: 10
+      qa_test: 10
+    timeout_seconds: 300
+    working_directory: "."
+
+# ============================================================================
+# Memory
+# ============================================================================
+# Persistent memory configuration for cross-session context retention.
+# ============================================================================
+
+memory:
+  base_dir: memory
+  lane_memory: true
+  role_memory: true
+  workflow_memory: true
+  semantic_promotion: true
+  subdirectories:
+    lane: memory/lanes
+    role: memory/roles
+    workflow: memory/workflows
+  retention:
+    max_lane_entries: 100
+    max_role_entries: 50
+    max_workflow_entries: 200
+    prune_after_days: 30
+
+# ============================================================================
+# Artifacts
+# ============================================================================
+# File paths and naming conventions for workflow artifacts.
+# ============================================================================
+
+artifacts:
+  base_dir: "artifacts/{workflow_id}"
+  files:
+    spec: spec.md
+    plan: plan.md
+    tasks: tasks.md
+    test_results: test_results.md
+  versioning:
+    enabled: true
+    format: "{filename}.v{version}"
+
+# ============================================================================
+# Logging & Observability
+# ============================================================================
+# Controls for conversation logging and workflow event tracking.
+# ============================================================================
+
+logging:
+  level: INFO
+  conversation_log: true
+  log_dir: "logs/{workflow_id}"
+  format: json
+  include_prompts: false
+  include_responses: true
+
+# ============================================================================
+# Defaults & Limits
+# ============================================================================
+# Global defaults and safety limits.
+# ============================================================================
+
+defaults:
+  initial_stage: spec_in_progress
+  terminal_stages:
+    - done
+    - blocked
+    - cancelled
+  universal_transitions:
+    - cancelled
+    - blocked
+  max_workflow_duration_hours: 24
+  max_total_rounds: 100

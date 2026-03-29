@@ -3,127 +3,200 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Multi-Agent Chat</title>
+    <title>Multi-Agent Workflow Engine</title>
     <style>
+        :root {
+            --bg-primary: #0f1117;
+            --bg-secondary: #1a1d27;
+            --bg-tertiary: #242836;
+            --border: #2e3346;
+            --text-primary: #e4e7ef;
+            --text-secondary: #8b90a0;
+            --text-muted: #5a5f72;
+            --accent: #6366f1;
+            --accent-hover: #818cf8;
+            --green: #22c55e;
+            --yellow: #eab308;
+            --red: #ef4444;
+            --blue: #3b82f6;
+            --product: #4CAF50;
+            --architect: #2196F3;
+            --pm: #FF9800;
+            --dev: #9C27B0;
+            --qa: #F44336;
+        }
+
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #1a1a2e;
-            color: #eee;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
             height: 100vh;
             display: flex;
             flex-direction: column;
+            overflow: hidden;
         }
 
         header {
-            background: #16213e;
-            padding: 16px 24px;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            border-bottom: 1px solid #0f3460;
+            padding: 0.75rem 1.5rem;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
         }
 
         header h1 {
-            font-size: 1.3rem;
-            color: #e94560;
-        }
-
-        .agents-bar {
-            display: flex;
-            gap: 12px;
-            align-items: center;
-            flex-wrap: wrap;
-        }
-
-        .agent-badge {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 12px;
-            border-radius: 20px;
-            font-size: 0.85rem;
-            font-weight: 500;
-            opacity: 0.7;
-            transition: opacity 0.3s;
-        }
-
-        .agent-badge.active {
-            opacity: 1;
-            box-shadow: 0 0 12px rgba(255,255,255,0.1);
-        }
-
-        .agent-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-        }
-
-        .controls {
-            display: flex;
-            gap: 8px;
-            padding: 12px 24px;
-            background: #16213e;
-            border-bottom: 1px solid #0f3460;
-            align-items: center;
-        }
-
-        .controls input, .controls select {
-            padding: 10px 16px;
-            border-radius: 8px;
-            border: 1px solid #0f3460;
-            background: #1a1a2e;
-            color: #eee;
-            font-size: 0.95rem;
-        }
-
-        .controls input { flex: 1; }
-
-        .controls input:focus, .controls select:focus {
-            outline: none;
-            border-color: #e94560;
-        }
-
-        .controls button {
-            padding: 10px 24px;
-            border-radius: 8px;
-            border: none;
+            font-size: 1rem;
             font-weight: 600;
-            cursor: pointer;
-            font-size: 0.95rem;
-            transition: all 0.2s;
+            letter-spacing: -0.01em;
         }
 
-        #startBtn { background: #e94560; color: white; }
-        #startBtn:hover { background: #c73e54; }
-        #stopBtn { background: #333; color: #ccc; }
-        #stopBtn:hover { background: #555; }
+        header h1 span { color: var(--accent); }
 
-        .chat-container {
+        .header-actions {
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+        }
+
+        .btn {
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            font-size: 0.8125rem;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn:hover { background: var(--border); }
+        .btn-primary { background: var(--accent); border-color: var(--accent); }
+        .btn-primary:hover { background: var(--accent-hover); }
+
+        .main-layout {
+            display: flex;
             flex: 1;
-            overflow-y: auto;
-            padding: 20px 24px;
+            overflow: hidden;
+        }
+
+        .sidebar {
+            width: 280px;
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border);
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            flex-shrink: 0;
         }
 
-        .message {
+        .sidebar-header {
+            padding: 1rem;
+            border-bottom: 1px solid var(--border);
             display: flex;
-            gap: 12px;
-            max-width: 85%;
-            animation: fadeIn 0.3s ease-out;
+            justify-content: space-between;
+            align-items: center;
         }
 
-        .message.human {
-            align-self: flex-end;
-            flex-direction: row-reverse;
+        .sidebar-header h2 {
+            font-size: 0.8125rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-secondary);
         }
 
-        .message.human .message-body {
-            background: #2a1a3e;
-            border-color: #4a2a6e;
+        .workflow-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 0.5rem;
+        }
+
+        .workflow-item {
+            padding: 0.75rem;
+            border-radius: 6px;
+            cursor: pointer;
+            margin-bottom: 0.25rem;
+            transition: background 0.15s;
+        }
+
+        .workflow-item:hover { background: var(--bg-tertiary); }
+        .workflow-item.active { background: var(--bg-tertiary); border-left: 2px solid var(--accent); }
+
+        .workflow-item .title {
+            font-size: 0.875rem;
+            font-weight: 500;
+            margin-bottom: 0.25rem;
+        }
+
+        .workflow-item .meta {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        .stage-badge {
+            display: inline-block;
+            padding: 0.125rem 0.5rem;
+            border-radius: 99px;
+            font-size: 0.6875rem;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+
+        .stage-badge.spec { background: rgba(76,175,80,0.15); color: var(--product); }
+        .stage-badge.plan { background: rgba(33,150,243,0.15); color: var(--architect); }
+        .stage-badge.tasks { background: rgba(255,152,0,0.15); color: var(--pm); }
+        .stage-badge.exec { background: rgba(156,39,176,0.15); color: var(--dev); }
+        .stage-badge.qa { background: rgba(244,67,54,0.15); color: var(--qa); }
+        .stage-badge.done { background: rgba(34,197,94,0.15); color: var(--green); }
+        .stage-badge.blocked { background: rgba(239,68,68,0.15); color: var(--red); }
+
+        .workspace {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .workspace-header {
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .workspace-header h2 {
+            font-size: 1.125rem;
+            font-weight: 600;
+        }
+
+        .workspace-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.5rem;
+        }
+
+        .empty-state {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            color: var(--text-muted);
+        }
+
+        .empty-state h3 { font-size: 1.25rem; margin-bottom: 0.5rem; }
+        .empty-state p { font-size: 0.875rem; }
+
+        .agent-bubble {
+            display: flex;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+            animation: fadeIn 0.3s ease;
         }
 
         @keyframes fadeIn {
@@ -131,324 +204,860 @@
             to { opacity: 1; transform: translateY(0); }
         }
 
-        .message-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
+        .agent-avatar {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
             display: flex;
             align-items: center;
             justify-content: center;
+            font-size: 0.75rem;
             font-weight: 700;
-            font-size: 1rem;
+            color: white;
             flex-shrink: 0;
         }
 
-        .message-body {
-            background: #16213e;
-            border-radius: 12px;
-            padding: 12px 16px;
-            border: 1px solid #0f3460;
+        .bubble-content {
+            flex: 1;
+            max-width: 720px;
         }
 
-        .message-name {
+        .bubble-header {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            margin-bottom: 0.25rem;
+        }
+
+        .bubble-header .name {
+            font-size: 0.8125rem;
             font-weight: 600;
-            font-size: 0.85rem;
-            margin-bottom: 4px;
         }
 
-        .message-content {
-            font-size: 0.95rem;
+        .bubble-header .time {
+            font-size: 0.6875rem;
+            color: var(--text-muted);
+        }
+
+        .bubble-body {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 0 12px 12px 12px;
+            padding: 0.75rem 1rem;
+            font-size: 0.875rem;
             line-height: 1.5;
             white-space: pre-wrap;
+            word-break: break-word;
+            position: relative;
         }
 
-        .message.system {
-            max-width: 100%;
+        .inspect-btn {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+            width: 24px;
+            height: 24px;
+            border-radius: 4px;
+            border: 1px solid var(--border);
+            background: var(--bg-tertiary);
+            color: var(--text-muted);
+            font-size: 12px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transition: opacity 0.15s, background 0.15s;
+        }
+
+        .bubble-body:hover .inspect-btn { opacity: 1; }
+        .inspect-btn:hover { background: var(--accent); color: white; border-color: var(--accent); }
+
+        .traffic-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.7);
+            z-index: 200;
+            align-items: center;
             justify-content: center;
         }
+        .traffic-modal.show { display: flex; }
 
-        .message.system .message-body {
-            background: #0f3460;
-            border-color: #1a4080;
-            text-align: center;
-            font-style: italic;
-            color: #aaa;
+        .traffic-panel {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            width: 85vw;
+            max-width: 1000px;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
         }
 
-        .typing-indicator {
+        .traffic-panel-header {
             display: flex;
-            gap: 12px;
+            justify-content: space-between;
             align-items: center;
-            padding: 8px 0;
-            animation: fadeIn 0.3s ease-out;
+            padding: 1rem 1.25rem;
+            border-bottom: 1px solid var(--border);
         }
 
-        .typing-indicator .dots {
+        .traffic-panel-header h3 {
+            font-size: 0.9375rem;
+            font-weight: 600;
+        }
+
+        .traffic-panel-header .close-btn {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-size: 1.25rem;
+            cursor: pointer;
+            padding: 0.25rem;
+        }
+        .traffic-panel-header .close-btn:hover { color: var(--text-primary); }
+
+        .traffic-panel-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.25rem;
+        }
+
+        .traffic-section {
+            margin-bottom: 1.25rem;
+        }
+
+        .traffic-section-title {
+            font-size: 0.6875rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
             display: flex;
-            gap: 4px;
+            align-items: center;
+            gap: 0.5rem;
         }
 
-        .typing-indicator .dot {
+        .traffic-section-title .badge {
+            font-size: 0.625rem;
+            padding: 0.125rem 0.375rem;
+            border-radius: 4px;
+            background: var(--bg-tertiary);
+            color: var(--text-secondary);
+            font-weight: 400;
+        }
+
+        .traffic-pre {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.75rem 1rem;
+            font-size: 0.8125rem;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 300px;
+            overflow-y: auto;
+            color: var(--text-secondary);
+        }
+
+        .traffic-meta {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .traffic-meta-item {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 0.5rem 0.75rem;
+        }
+
+        .traffic-meta-item .label {
+            font-size: 0.625rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+        }
+
+        .traffic-meta-item .value {
+            font-size: 0.875rem;
+            font-weight: 500;
+            margin-top: 0.125rem;
+        }
+
+        .phase-tree {
+            margin-bottom: 1.5rem;
+        }
+
+        .phase-node {
+            padding: 0.75rem;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            margin-bottom: 0.5rem;
+        }
+
+        .phase-node .phase-title {
+            font-size: 0.875rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+        }
+
+        .task-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.375rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.8125rem;
+        }
+
+        .task-row:hover { background: var(--bg-tertiary); }
+
+        .task-status-dot {
             width: 8px;
             height: 8px;
             border-radius: 50%;
-            background: #666;
-            animation: bounce 1.4s infinite ease-in-out;
+            flex-shrink: 0;
         }
 
-        .typing-indicator .dot:nth-child(2) { animation-delay: 0.2s; }
-        .typing-indicator .dot:nth-child(3) { animation-delay: 0.4s; }
+        .task-status-dot.pending { background: var(--text-muted); }
+        .task-status-dot.in_progress { background: var(--blue); }
+        .task-status-dot.ready_for_qa { background: var(--yellow); }
+        .task-status-dot.passed { background: var(--green); }
+        .task-status-dot.qa_failed { background: var(--red); }
+        .task-status-dot.blocked { background: var(--red); }
+
+        .bottom-drawer {
+            border-top: 1px solid var(--border);
+            background: var(--bg-secondary);
+            flex-shrink: 0;
+        }
+
+        .drawer-tabs {
+            display: flex;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .drawer-tab {
+            padding: 0.5rem 1rem;
+            font-size: 0.75rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: all 0.15s;
+        }
+
+        .drawer-tab:hover { color: var(--text-secondary); }
+        .drawer-tab.active { color: var(--text-primary); border-bottom-color: var(--accent); }
+
+        .drawer-content {
+            height: 180px;
+            overflow-y: auto;
+            padding: 0.75rem 1rem;
+            font-size: 0.75rem;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            color: var(--text-secondary);
+        }
+
+        .event-row {
+            display: flex;
+            gap: 0.75rem;
+            padding: 0.25rem 0;
+            border-bottom: 1px solid var(--bg-primary);
+        }
+
+        .event-time { color: var(--text-muted); white-space: nowrap; }
+        .event-type { color: var(--accent); min-width: 140px; }
+        .event-agent { min-width: 70px; }
+
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.6);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-overlay.show { display: flex; }
+
+        .modal {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            width: 480px;
+            max-width: 90vw;
+        }
+
+        .modal h3 { margin-bottom: 1rem; }
+
+        .modal input, .modal textarea {
+            width: 100%;
+            padding: 0.5rem 0.75rem;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-primary);
+            font-size: 0.875rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .modal textarea { min-height: 80px; resize: vertical; }
+
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+
+        .pipeline-progress {
+            display: flex;
+            gap: 0.25rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .pipeline-step {
+            flex: 1;
+            height: 4px;
+            border-radius: 2px;
+            background: var(--bg-tertiary);
+        }
+
+        .pipeline-step.completed { background: var(--green); }
+        .pipeline-step.active { background: var(--accent); animation: pulse 1.5s ease-in-out infinite; }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .thinking-indicator {
+            display: inline-flex;
+            gap: 3px;
+            padding: 0.5rem;
+        }
+
+        .thinking-indicator span {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--text-muted);
+            animation: bounce 1.4s infinite ease-in-out both;
+        }
+
+        .thinking-indicator span:nth-child(1) { animation-delay: -0.32s; }
+        .thinking-indicator span:nth-child(2) { animation-delay: -0.16s; }
 
         @keyframes bounce {
-            0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
-            40% { transform: scale(1); opacity: 1; }
-        }
-
-        .human-input {
-            display: flex;
-            gap: 8px;
-            padding: 12px 24px;
-            background: #16213e;
-            border-top: 1px solid #0f3460;
-            align-items: center;
-        }
-
-        .human-input input[type="text"] {
-            flex: 1;
-            padding: 12px 16px;
-            border-radius: 8px;
-            border: 1px solid #0f3460;
-            background: #1a1a2e;
-            color: #eee;
-            font-size: 0.95rem;
-        }
-
-        .human-input input[type="text"]:focus {
-            outline: none;
-            border-color: #FFD93D;
-        }
-
-        .human-input input[type="text"]::placeholder {
-            color: #555;
-        }
-
-        .human-input .name-input {
-            width: 120px;
-            flex: none;
-        }
-
-        .human-input button {
-            padding: 12px 24px;
-            border-radius: 8px;
-            border: none;
-            background: #FFD93D;
-            color: #1a1a2e;
-            font-weight: 600;
-            cursor: pointer;
-            font-size: 0.95rem;
-            transition: all 0.2s;
-        }
-
-        .human-input button:hover { background: #e6c435; }
-
-        .status-bar {
-            padding: 8px 24px;
-            background: #16213e;
-            border-top: 1px solid #0f3460;
-            font-size: 0.8rem;
-            color: #666;
-            display: flex;
-            justify-content: space-between;
-        }
-
-        .round-counter {
-            color: #e94560;
-            font-weight: 600;
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
         }
     </style>
 </head>
 <body>
     <header>
-        <h1>Multi-Agent Chat</h1>
-        <div class="agents-bar" id="agentsBar"></div>
+        <h1><span>SDLC</span> Workflow Engine</h1>
+        <div class="header-actions">
+            <button class="btn btn-primary" onclick="showCreateModal()">+ New Workflow</button>
+        </div>
     </header>
 
-    <div class="controls">
-        <input type="text" id="topicInput" placeholder="Enter a topic for discussion..."
-               value="{{ chat_config.topic }}">
-        <button id="startBtn" onclick="startChat()">Start Chat</button>
-        <button id="stopBtn" onclick="stopChat()">Stop</button>
+    <div class="main-layout">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h2>Workflows</h2>
+            </div>
+            <div class="workflow-list" id="workflowList"></div>
+        </aside>
+
+        <div class="workspace">
+            <div id="workspaceEmpty" class="empty-state" style="height:100%">
+                <h3>No workflow selected</h3>
+                <p>Create a new workflow or select an existing one</p>
+            </div>
+
+            <div id="workspaceActive" style="display:none; flex:1; display:none; flex-direction:column; overflow:hidden;">
+                <div class="workspace-header">
+                    <div>
+                        <h2 id="workflowTitle">-</h2>
+                        <span class="stage-badge" id="workflowStage">-</span>
+                    </div>
+                    <div class="header-actions">
+                        <button class="btn btn-primary" id="btnRun" onclick="runWorkflow()">Run Pipeline</button>
+                        <button class="btn" id="btnApprove" onclick="approveWorkflow()" style="display:none">Approve</button>
+                        <button class="btn" id="btnReject" onclick="rejectWorkflow()" style="display:none">Reject</button>
+                    </div>
+                </div>
+
+                <div class="pipeline-progress" id="pipelineProgress"></div>
+                <div id="pipelineStatus" style="padding:0 1.5rem 0.5rem;font-size:0.8125rem;color:var(--text-secondary);display:none">
+                    <span id="statusDot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px;animation:pulse 1.5s infinite"></span>
+                    <span id="statusText"></span>
+                </div>
+                <div id="pipelineError" style="padding:0 1.5rem 0.5rem;font-size:0.8125rem;color:var(--red);display:none"></div>
+
+                <div class="workspace-content" id="conversationArea"></div>
+            </div>
+        </div>
     </div>
 
-    <div class="chat-container" id="chatContainer"></div>
-
-    <div class="human-input">
-        <input type="text" class="name-input" id="humanName" placeholder="Your name" value="Human">
-        <input type="text" id="humanMessage" placeholder="Type a message to join the conversation..."
-               onkeydown="if(event.key==='Enter')sendHumanMessage()">
-        <button onclick="sendHumanMessage()">Send</button>
+    <div class="bottom-drawer">
+        <div class="drawer-tabs">
+            <div class="drawer-tab active" data-tab="events" onclick="switchTab(this)">Events</div>
+            <div class="drawer-tab" data-tab="tree" onclick="switchTab(this)">Phase Tree</div>
+            <div class="drawer-tab" data-tab="artifacts" onclick="switchTab(this)">Artifacts</div>
+        </div>
+        <div class="drawer-content" id="drawerContent"></div>
     </div>
 
-    <div class="status-bar">
-        <span id="statusText">Ready to start</span>
-        <span id="roundCounter"></span>
+    <div class="modal-overlay" id="createModal">
+        <div class="modal">
+            <h3>New Workflow</h3>
+            <input type="text" id="wfTitle" placeholder="Project title (e.g. Hello World App)">
+            <textarea id="wfDesc" placeholder="Describe what you want to build..."></textarea>
+            <div class="modal-actions">
+                <button class="btn" onclick="hideCreateModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="createWorkflow()">Create</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="traffic-modal" id="trafficModal" onclick="if(event.target===this)hideTrafficModal()">
+        <div class="traffic-panel">
+            <div class="traffic-panel-header">
+                <h3 id="trafficTitle">Request / Response Inspector</h3>
+                <button class="close-btn" onclick="hideTrafficModal()">&times;</button>
+            </div>
+            <div class="traffic-panel-body" id="trafficBody">
+                <div style="color:var(--text-muted);text-align:center;padding:2rem">Loading...</div>
+            </div>
+        </div>
     </div>
 
     <script>
         let ws = null;
-        let agents = {};
-        let typingEl = null;
+        let currentWorkflowId = null;
+        let pollInterval = null;
 
-        // Load agent config
-        fetch('/api/config').then(r => r.json()).then(data => {
-            const bar = document.getElementById('agentsBar');
-            data.agents.forEach(a => {
-                agents[a.name] = a;
-                const badge = document.createElement('div');
-                badge.className = 'agent-badge';
-                badge.id = `badge-${a.name}`;
-                badge.style.background = a.color + '22';
-                badge.style.color = a.color;
-                badge.innerHTML = `<span class="agent-dot" style="background:${a.color}"></span>${a.name}`;
-                bar.appendChild(badge);
-            });
+        const AGENT_COLORS = {
+            product: '#4CAF50', architect: '#2196F3', pm: '#FF9800',
+            dev: '#9C27B0', qa: '#F44336'
+        };
+        const AGENT_LABELS = {
+            product: 'P', architect: 'A', pm: 'PM', dev: 'D', qa: 'Q'
+        };
+        const STAGE_CLASSES = {
+            spec_in_progress: 'spec', spec_under_review: 'spec',
+            plan_in_progress: 'plan', plan_under_review: 'plan',
+            tasks_generated: 'tasks', tasks_under_review: 'tasks',
+            execution_in_progress: 'exec', quality_assurance: 'qa',
+            finalization: 'qa', done: 'done', blocked: 'blocked', cancelled: 'blocked'
+        };
+        const PIPELINE_STAGES = [
+            'spec_in_progress', 'spec_under_review',
+            'plan_in_progress', 'plan_under_review',
+            'tasks_generated', 'tasks_under_review',
+            'execution_in_progress', 'quality_assurance',
+            'finalization', 'done'
+        ];
 
-            // Add human badge
-            const humanBadge = document.createElement('div');
-            humanBadge.className = 'agent-badge';
-            humanBadge.id = 'badge-Human';
-            humanBadge.style.background = '#FFD93D22';
-            humanBadge.style.color = '#FFD93D';
-            humanBadge.innerHTML = '<span class="agent-dot" style="background:#FFD93D"></span>You';
-            bar.appendChild(humanBadge);
-        });
+        // Caches for change detection — skip re-render when data hasn't changed
+        let _prevOverviewJSON = '';
+        let _prevConvJSON = '';
+        let _prevDrawerJSON = '';
+        let _prevWorkflowsJSON = '';
+        let _prevConvLen = 0;
+
+        const FALLBACK_POLL_MS = 30000;
+
+        function isUserNearBottom(el, threshold = 80) {
+            return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
+        }
 
         function connectWS() {
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${proto}//${location.host}/ws`);
-
-            ws.onmessage = (event) => {
-                const msg = JSON.parse(event.data);
-                handleMessage(msg);
+            ws.onmessage = (e) => {
+                const msg = JSON.parse(e.data);
+                if (!currentWorkflowId) return;
+                if (msg.workflow_id && msg.workflow_id !== currentWorkflowId) {
+                    if (msg.type === 'workflow_update') loadWorkflows();
+                    return;
+                }
+                if (msg.type === 'workflow_update' || msg.type === 'new_message'
+                    || msg.type === 'stage_changed' || msg.type === 'workflow_complete') {
+                    refreshWorkflow(currentWorkflowId);
+                }
             };
+            ws.onclose = () => setTimeout(connectWS, 2000);
+        }
+        connectWS();
 
-            ws.onclose = () => {
-                setTimeout(connectWS, 2000);
-            };
+        async function loadWorkflows() {
+            const res = await fetch('/api/workflows');
+            const data = await res.json();
+            const json = JSON.stringify(data);
+            if (json === _prevWorkflowsJSON) return;
+            _prevWorkflowsJSON = json;
+            const list = document.getElementById('workflowList');
+            list.innerHTML = data.workflows.map(w => `
+                <div class="workflow-item ${w.id === currentWorkflowId ? 'active' : ''}"
+                     onclick="selectWorkflow('${w.id}')">
+                    <div class="title">${esc(w.title)}</div>
+                    <div class="meta">
+                        <span class="stage-badge ${STAGE_CLASSES[w.stage] || ''}">${w.stage.replace(/_/g, ' ')}</span>
+                    </div>
+                </div>
+            `).join('');
         }
 
-        function handleMessage(msg) {
-            const container = document.getElementById('chatContainer');
+        async function selectWorkflow(id) {
+            currentWorkflowId = id;
+            _prevOverviewJSON = '';
+            _prevConvJSON = '';
+            _prevDrawerJSON = '';
+            _prevConvLen = 0;
+            document.getElementById('workspaceEmpty').style.display = 'none';
+            const wa = document.getElementById('workspaceActive');
+            wa.style.display = 'flex';
+            wa.style.flexDirection = 'column';
+            wa.style.overflow = 'hidden';
+            await refreshWorkflow(id);
+            loadWorkflows();
+            if (pollInterval) clearInterval(pollInterval);
+            pollInterval = setInterval(() => refreshWorkflow(id), FALLBACK_POLL_MS);
+        }
 
-            // Remove typing indicator
-            if (typingEl) {
-                typingEl.remove();
-                typingEl = null;
+        let _refreshInFlight = false;
+        async function refreshWorkflow(id) {
+            if (_refreshInFlight) return;
+            _refreshInFlight = true;
+            try {
+                const [overviewRes, convRes] = await Promise.all([
+                    fetch(`/api/workflow/${id}/overview`),
+                    fetch(`/api/workflow/${id}/conversation`),
+                ]);
+                const overview = await overviewRes.json();
+                const conv = await convRes.json();
+
+                const overviewJSON = JSON.stringify(overview);
+                if (overviewJSON !== _prevOverviewJSON) {
+                    _prevOverviewJSON = overviewJSON;
+
+                    document.getElementById('workflowTitle').textContent = overview.title || 'Workflow';
+                    const badge = document.getElementById('workflowStage');
+                    const stage = overview.stage || 'unknown';
+                    badge.textContent = stage.replace(/_/g, ' ');
+                    badge.className = `stage-badge ${STAGE_CLASSES[stage] || ''}`;
+
+                    renderPipeline(stage);
+
+                    const statusEl = document.getElementById('pipelineStatus');
+                    const errorEl = document.getElementById('pipelineError');
+                    const btnRun = document.getElementById('btnRun');
+                    if (overview.pipeline_running) {
+                        statusEl.style.display = 'block';
+                        document.getElementById('statusText').textContent = overview.pipeline_message || 'Running...';
+                        btnRun.disabled = true;
+                        btnRun.textContent = 'Running...';
+                    } else {
+                        statusEl.style.display = 'none';
+                        btnRun.disabled = false;
+                        btnRun.textContent = (overview.stage === 'done') ? 'Complete' : 'Run Pipeline';
+                    }
+                    if (overview.pipeline_error) {
+                        errorEl.style.display = 'block';
+                        errorEl.textContent = 'Error: ' + overview.pipeline_error;
+                    } else {
+                        errorEl.style.display = 'none';
+                    }
+
+                    loadWorkflows();
+                }
+
+                const convJSON = JSON.stringify(conv);
+                if (convJSON !== _prevConvJSON) {
+                    _prevConvJSON = convJSON;
+                    renderConversation(conv.messages);
+                }
+
+                refreshDrawer();
+            } catch(e) {
+                console.error('Refresh failed:', e);
+            } finally {
+                _refreshInFlight = false;
             }
+        }
 
-            // Reset all badges
-            document.querySelectorAll('.agent-badge').forEach(b => b.classList.remove('active'));
+        function renderPipeline(currentStage) {
+            const idx = PIPELINE_STAGES.indexOf(currentStage);
+            const html = PIPELINE_STAGES.map((s, i) => {
+                let cls = '';
+                if (i < idx) cls = 'completed';
+                else if (i === idx) cls = 'active';
+                return `<div class="pipeline-step ${cls}" title="${s.replace(/_/g, ' ')}"></div>`;
+            }).join('');
+            document.getElementById('pipelineProgress').innerHTML = html;
+        }
 
-            if (msg.type === 'typing') {
-                const badge = document.getElementById(`badge-${msg.agent}`);
-                if (badge) badge.classList.add('active');
-
-                typingEl = document.createElement('div');
-                typingEl.className = 'typing-indicator';
-                typingEl.innerHTML = `
-                    <div class="message-avatar" style="background:${agents[msg.agent]?.color || '#666'}33;color:${agents[msg.agent]?.color || '#666'}">
-                        ${agents[msg.agent]?.avatar || '?'}
+        function _renderBubble(m) {
+            const agent = m.agent || 'system';
+            const color = AGENT_COLORS[agent] || '#6366f1';
+            const label = AGENT_LABELS[agent] || '?';
+            const time = m.timestamp ? new Date(m.timestamp).toLocaleTimeString() : '';
+            const ts = m.timestamp ? (new Date(m.timestamp).getTime() / 1000) : 0;
+            return `
+                <div class="agent-bubble">
+                    <div class="agent-avatar" style="background:${color}">${label}</div>
+                    <div class="bubble-content">
+                        <div class="bubble-header">
+                            <span class="name" style="color:${color}">${agent}</span>
+                            <span class="time">${time}</span>
+                        </div>
+                        <div class="bubble-body">
+                            <button class="inspect-btn" title="Inspect request/response"
+                                onclick="showTrafficForMessage('${agent}', ${ts})">&#x1F50D;</button>
+                            ${esc(m.content)}
+                        </div>
                     </div>
-                    <span style="color:${agents[msg.agent]?.color || '#666'}">${msg.agent} is thinking...</span>
-                    <div class="dots">
-                        <div class="dot" style="background:${agents[msg.agent]?.color || '#666'}"></div>
-                        <div class="dot" style="background:${agents[msg.agent]?.color || '#666'}"></div>
-                        <div class="dot" style="background:${agents[msg.agent]?.color || '#666'}"></div>
-                    </div>
-                `;
-                container.appendChild(typingEl);
-                container.scrollTop = container.scrollHeight;
+                </div>
+            `;
+        }
+
+        function renderConversation(messages) {
+            const area = document.getElementById('conversationArea');
+            if (!messages.length) {
+                area.innerHTML = '<div style="color:var(--text-muted);padding:2rem;text-align:center">No messages yet. Click "Run Pipeline" to start.</div>';
+                _prevConvLen = 0;
                 return;
             }
 
-            if (msg.type === 'system') {
-                const el = document.createElement('div');
-                el.className = 'message system';
-                el.innerHTML = `<div class="message-body"><div class="message-content">${escapeHtml(msg.content)}</div></div>`;
-                container.appendChild(el);
-            } else if (msg.type === 'message') {
-                const isHuman = msg.is_human;
-                const color = msg.color || agents[msg.agent]?.color || '#666';
-                const avatar = msg.avatar || agents[msg.agent]?.avatar || '?';
+            const wasNearBottom = isUserNearBottom(area);
 
-                const el = document.createElement('div');
-                el.className = 'message' + (isHuman ? ' human' : '');
-                el.innerHTML = `
-                    <div class="message-avatar" style="background:${color}33;color:${color}">
-                        ${avatar}
-                    </div>
-                    <div class="message-body">
-                        <div class="message-name" style="color:${color}">${escapeHtml(msg.agent)}${isHuman ? ' (you)' : ''}</div>
-                        <div class="message-content">${escapeHtml(msg.content)}</div>
-                    </div>
-                `;
-                container.appendChild(el);
-
-                if (msg.round) {
-                    document.getElementById('roundCounter').innerHTML =
-                        `Round <span class="round-counter">${msg.round}</span>`;
-                }
+            if (messages.length > _prevConvLen && _prevConvLen > 0) {
+                const newMessages = messages.slice(_prevConvLen);
+                const fragment = document.createRange().createContextualFragment(
+                    newMessages.map(_renderBubble).join('')
+                );
+                area.appendChild(fragment);
+            } else if (messages.length !== _prevConvLen) {
+                area.innerHTML = messages.map(_renderBubble).join('');
             }
 
-            container.scrollTop = container.scrollHeight;
-            document.getElementById('statusText').textContent =
-                msg.type === 'system' && msg.content.includes('completed')
-                    ? 'Conversation finished'
-                    : 'Conversation in progress...';
+            _prevConvLen = messages.length;
+
+            if (wasNearBottom) {
+                area.scrollTop = area.scrollHeight;
+            }
         }
 
-        function startChat() {
-            const topic = document.getElementById('topicInput').value;
-            document.getElementById('chatContainer').innerHTML = '';
-            document.getElementById('statusText').textContent = 'Starting conversation...';
-            document.getElementById('roundCounter').innerHTML = '';
+        async function refreshDrawer() {
+            if (!currentWorkflowId) return;
+            const tab = document.querySelector('.drawer-tab.active')?.dataset.tab || 'events';
+            const dc = document.getElementById('drawerContent');
+            let data, json, res;
 
-            fetch('/api/chat/start', {
+            if (tab === 'events') {
+                res = await fetch(`/api/workflow/${currentWorkflowId}/events`);
+                data = await res.json();
+                json = JSON.stringify(data);
+                if (json === _prevDrawerJSON) return;
+                _prevDrawerJSON = json;
+                dc.innerHTML = data.events.map(e => `
+                    <div class="event-row">
+                        <span class="event-time">${new Date(e.timestamp).toLocaleTimeString()}</span>
+                        <span class="event-type">${e.event_type}</span>
+                        <span class="event-agent" style="color:${AGENT_COLORS[e.agent] || 'inherit'}">${e.agent || '-'}</span>
+                        <span>${JSON.stringify(e.payload).slice(0, 100)}</span>
+                    </div>
+                `).join('') || '<div style="color:var(--text-muted)">No events yet</div>';
+            } else if (tab === 'tree') {
+                res = await fetch(`/api/workflow/${currentWorkflowId}/tree`);
+                data = await res.json();
+                json = JSON.stringify(data);
+                if (json === _prevDrawerJSON) return;
+                _prevDrawerJSON = json;
+                dc.innerHTML = data.tree.map(p => `
+                    <div class="phase-node">
+                        <div class="phase-title">${esc(p.phase_title)} — ${p.status}</div>
+                        ${p.tasks.map(t => `
+                            <div class="task-row">
+                                <div class="task-status-dot ${t.status}"></div>
+                                <span>${esc(t.title)}</span>
+                                <span style="color:${AGENT_COLORS[t.assigned_to] || ''};margin-left:auto;font-size:0.6875rem">${t.assigned_to}</span>
+                                <span style="color:var(--text-muted);font-size:0.6875rem">${t.status}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                `).join('') || '<div style="color:var(--text-muted)">No phases yet</div>';
+            } else if (tab === 'artifacts') {
+                res = await fetch(`/api/workflow/${currentWorkflowId}/artifacts`);
+                data = await res.json();
+                json = JSON.stringify(data);
+                if (json === _prevDrawerJSON) return;
+                _prevDrawerJSON = json;
+                dc.innerHTML = data.artifacts.map(a => `
+                    <div style="margin-bottom:0.75rem">
+                        <strong>${a.type}</strong> (v${a.version}) — ${a.file_path}
+                        <pre style="margin-top:0.25rem;max-height:200px;overflow-y:auto;background:var(--bg-primary);padding:0.5rem;border-radius:4px">${esc(a.content || '(empty)')}</pre>
+                    </div>
+                `).join('') || '<div style="color:var(--text-muted)">No artifacts yet</div>';
+            }
+        }
+
+        function switchTab(el) {
+            document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
+            el.classList.add('active');
+            _prevDrawerJSON = '';
+            refreshDrawer();
+        }
+
+        function showCreateModal() {
+            document.getElementById('createModal').classList.add('show');
+            document.getElementById('wfTitle').focus();
+        }
+
+        function hideCreateModal() {
+            document.getElementById('createModal').classList.remove('show');
+        }
+
+        async function createWorkflow() {
+            const title = document.getElementById('wfTitle').value.trim() || 'Untitled';
+            const desc = document.getElementById('wfDesc').value.trim() || title;
+            const res = await fetch('/api/workflow', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ topic })
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title, description: desc}),
             });
+            const data = await res.json();
+            hideCreateModal();
+            document.getElementById('wfTitle').value = '';
+            document.getElementById('wfDesc').value = '';
+            await loadWorkflows();
+            selectWorkflow(data.workflow_id);
         }
 
-        function stopChat() {
-            fetch('/api/chat/stop', { method: 'POST' });
-            document.getElementById('statusText').textContent = 'Stopped';
+        async function runWorkflow() {
+            if (!currentWorkflowId) return;
+            document.getElementById('btnRun').disabled = true;
+            document.getElementById('btnRun').textContent = 'Running...';
+            await fetch(`/api/workflow/${currentWorkflowId}/run`, {method: 'POST'});
         }
 
-        function sendHumanMessage() {
-            const input = document.getElementById('humanMessage');
-            const name = document.getElementById('humanName').value.trim() || 'Human';
-            const content = input.value.trim();
-
-            if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
-
-            ws.send(JSON.stringify({
-                action: 'human_message',
-                name: name,
-                content: content,
-            }));
-
-            input.value = '';
+        async function approveWorkflow() {
+            if (!currentWorkflowId) return;
+            await fetch(`/api/workflow/${currentWorkflowId}/approve`, {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({comment: 'Approved via UI'}),
+            });
+            refreshWorkflow(currentWorkflowId);
         }
 
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+        async function rejectWorkflow() {
+            if (!currentWorkflowId) return;
+            await fetch(`/api/workflow/${currentWorkflowId}/reject`, {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({comment: 'Rejected via UI'}),
+            });
+            refreshWorkflow(currentWorkflowId);
         }
 
-        // Connect on load
-        connectWS();
+        function esc(s) {
+            if (!s) return '';
+            return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        async function showTrafficForMessage(agent, ts) {
+            const modal = document.getElementById('trafficModal');
+            const body = document.getElementById('trafficBody');
+            const title = document.getElementById('trafficTitle');
+            title.textContent = `Request / Response — ${agent}`;
+            body.innerHTML = '<div style="color:var(--text-muted);text-align:center;padding:2rem">Loading...</div>';
+            modal.classList.add('show');
+
+            if (!currentWorkflowId) {
+                body.innerHTML = '<div style="color:var(--red);text-align:center;padding:2rem">No workflow selected</div>';
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/traffic-match/${currentWorkflowId}?agent=${encodeURIComponent(agent)}&ts=${ts}`);
+                const data = await res.json();
+
+                if (data.error) {
+                    body.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:2rem">
+                        No traffic data found for this message.<br>
+                        <span style="font-size:0.75rem">Traffic is only recorded for Meridian LLM calls (not CLI calls).</span>
+                    </div>`;
+                    return;
+                }
+
+                const msgJson = JSON.stringify(data.messages, null, 2);
+                body.innerHTML = `
+                    <div class="traffic-meta">
+                        <div class="traffic-meta-item">
+                            <div class="label">Agent</div>
+                            <div class="value" style="color:${AGENT_COLORS[data.agent] || 'inherit'}">${data.agent || '—'}</div>
+                        </div>
+                        <div class="traffic-meta-item">
+                            <div class="label">Model</div>
+                            <div class="value">${esc(data.model || '—')}</div>
+                        </div>
+                        <div class="traffic-meta-item">
+                            <div class="label">Duration</div>
+                            <div class="value">${data.duration_ms ? (data.duration_ms / 1000).toFixed(1) + 's' : '—'}</div>
+                        </div>
+                        <div class="traffic-meta-item">
+                            <div class="label">Status</div>
+                            <div class="value" style="color:${data.status === 'ok' ? 'var(--green)' : 'var(--red)'}">${data.status}</div>
+                        </div>
+                        <div class="traffic-meta-item">
+                            <div class="label">Timestamp</div>
+                            <div class="value">${data.created_at ? new Date(data.created_at).toLocaleTimeString() : '—'}</div>
+                        </div>
+                    </div>
+
+                    <div class="traffic-section">
+                        <div class="traffic-section-title">System Prompt <span class="badge">${(data.system_prompt || '').length} chars</span></div>
+                        <div class="traffic-pre">${esc(data.system_prompt || '(empty)')}</div>
+                    </div>
+
+                    <div class="traffic-section">
+                        <div class="traffic-section-title">Messages <span class="badge">${(data.messages || []).length} items</span></div>
+                        <div class="traffic-pre">${esc(msgJson)}</div>
+                    </div>
+
+                    <div class="traffic-section">
+                        <div class="traffic-section-title">Response <span class="badge">${(data.response || '').length} chars</span></div>
+                        <div class="traffic-pre">${esc(data.response || '(empty)')}</div>
+                    </div>
+                `;
+            } catch(e) {
+                body.innerHTML = `<div style="color:var(--red);text-align:center;padding:2rem">Failed to load traffic: ${esc(e.message)}</div>`;
+            }
+        }
+
+        function hideTrafficModal() {
+            document.getElementById('trafficModal').classList.remove('show');
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') hideTrafficModal();
+        });
+
+        loadWorkflows();
     </script>
 </body>
 </html>

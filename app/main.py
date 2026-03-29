@@ -1,35 +1,92 @@
 import asyncio
 import json
+import logging
+import threading
+import traceback
 from contextlib import asynccontextmanager
+
+from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from app.config import load_config
 from app.chat_engine import ChatEngine
+from app.core.storage import SQLiteStorage
+from app.core.events import EventLog
+from app.core.orchestrator import WorkflowOrchestrator
+from app.core.agent_handlers import AgentHandlers, AgentHandlerConfig
+from app.core.agent_prompts import AgentPrompts
+from app.core.cli_runner import CLIRunner
+from app.core.memory import MemoryManager
+from app.core.models import WorkflowStage, AgentRole
+from app.core.traffic_store import TrafficStore
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("workflow")
+
+_traffic_logger = logging.getLogger("meridian.traffic")
+_traffic_logger.setLevel(logging.DEBUG)
+_traffic_handler = logging.FileHandler("meridian_traffic.log", encoding="utf-8")
+_traffic_handler.setFormatter(
+    logging.Formatter("%(asctime)s %(levelname)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+)
+_traffic_logger.addHandler(_traffic_handler)
+_traffic_logger.propagate = True
 
 config = load_config()
 engine: ChatEngine | None = None
 connected_clients: set[WebSocket] = set()
 
+storage = SQLiteStorage("workflow.db")
+event_log = EventLog(storage=storage)
+orchestrator = WorkflowOrchestrator(storage, event_log)
+memory_manager = MemoryManager(storage)
+prompts = AgentPrompts()
+cli_runner = CLIRunner()
+traffic_store = TrafficStore("workflow.db")
+handlers = AgentHandlers(AgentHandlerConfig(), prompts, cli_runner, memory_manager, traffic_store)
+
+active_workflow_threads: dict[str, threading.Thread] = {}
+workflow_status: dict[str, dict] = {}
+
+
+def _on_orchestrator_message(workflow_id: str, agent: str, content: str) -> None:
+    """Broadcast new conversation messages to WebSocket clients (thread-safe)."""
+    payload = {
+        "type": "new_message",
+        "workflow_id": workflow_id,
+        "agent": agent,
+        "content": content,
+    }
+    if _loop and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast(payload), _loop)
+
+
+orchestrator.on_message(_on_orchestrator_message)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _loop
+    _loop = asyncio.get_running_loop()
+    log.info("Workflow engine starting up")
     yield
-    # Cleanup
+    log.info("Workflow engine shutting down")
+    _loop = None
     if engine:
         engine.stop()
 
 
-app = FastAPI(title="Multi-Agent Chat", lifespan=lifespan)
-templates = Jinja2Templates(directory="app/templates")
+app = FastAPI(title="Multi-Agent Workflow Engine", lifespan=lifespan)
+_TEMPLATE_DIR = Path(__file__).parent / "templates"
 
 
 async def broadcast(message: dict):
-    """Send a message to all connected WebSocket clients."""
     data = json.dumps(message, default=str)
     disconnected = set()
     for ws in connected_clients:
@@ -40,13 +97,39 @@ async def broadcast(message: dict):
     connected_clients.difference_update(disconnected)
 
 
+_loop: asyncio.AbstractEventLoop | None = None
+
+
+def update_status(workflow_id: str, stage: str, message: str = "", error: str = ""):
+    workflow_status[workflow_id] = {
+        "stage": stage,
+        "message": message,
+        "error": error,
+        "running": error == "" and stage != "done" and stage != "blocked" and stage != "cancelled",
+    }
+    log.info(f"[{workflow_id[:8]}] Stage: {stage} | {message}")
+    if error:
+        log.error(f"[{workflow_id[:8]}] ERROR: {error}")
+    _broadcast_workflow_update(workflow_id, stage, message, error)
+
+
+def _broadcast_workflow_update(workflow_id: str, stage: str, message: str = "", error: str = ""):
+    """Push a workflow update to all connected WebSocket clients (thread-safe)."""
+    payload = {
+        "type": "workflow_update",
+        "workflow_id": workflow_id,
+        "stage": stage,
+        "message": message,
+        "error": error,
+    }
+    if _loop and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast(payload), _loop)
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    return templates.TemplateResponse("index.html", {
-        "request": request,
-        "agents": config.agents,
-        "chat_config": config.chat,
-    })
+    html_content = (_TEMPLATE_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(content=html_content)
 
 
 @app.get("/api/config")
@@ -56,12 +139,184 @@ async def get_config():
             {"name": a.name, "avatar": a.avatar, "color": a.color}
             for a in config.agents
         ],
-        "chat": {
-            "topic": config.chat.topic,
-            "max_rounds": config.chat.max_rounds,
-        },
     }
 
+
+# ── Workflow API ──────────────────────────────────────────────────
+
+@app.post("/api/workflow")
+async def create_workflow(request: Request):
+    body = await request.json()
+    title = body.get("title", "Untitled")
+    description = body.get("description", "")
+    log.info(f"Creating workflow: {title}")
+    wf = orchestrator.start_workflow(title, description)
+    log.info(f"Workflow created: {wf.id} stage={wf.stage.value}")
+    return {
+        "workflow_id": wf.id,
+        "title": wf.title,
+        "stage": wf.stage.value,
+    }
+
+
+@app.get("/api/workflow/{workflow_id}/overview")
+async def workflow_overview(workflow_id: str):
+    overview = orchestrator.get_workflow_overview(workflow_id)
+    status = workflow_status.get(workflow_id, {})
+    overview["pipeline_running"] = status.get("running", False)
+    overview["pipeline_message"] = status.get("message", "")
+    overview["pipeline_error"] = status.get("error", "")
+    return overview
+
+
+@app.get("/api/workflow/{workflow_id}/conversation")
+async def workflow_conversation(workflow_id: str):
+    return {"messages": orchestrator.get_conversation(workflow_id)}
+
+
+@app.get("/api/workflow/{workflow_id}/tree")
+async def workflow_tree(workflow_id: str):
+    phases = storage.get_phases(workflow_id)
+    tree = []
+    for p in sorted(phases, key=lambda x: x.phase_order):
+        tasks = storage.get_tasks(p.id)
+        tree.append({
+            "phase_id": p.id,
+            "phase_title": p.phase_title,
+            "phase_order": p.phase_order,
+            "status": p.status.value,
+            "tasks": [
+                {
+                    "task_id": t.id,
+                    "title": t.title,
+                    "status": t.status.value,
+                    "assigned_to": t.assigned_to.value,
+                    "fix_attempts": t.fix_attempts,
+                }
+                for t in tasks
+            ],
+        })
+    return {"tree": tree}
+
+
+@app.get("/api/workflow/{workflow_id}/events")
+async def workflow_events(workflow_id: str):
+    events = event_log.get_events(workflow_id)
+    return {
+        "events": [
+            {
+                "id": e.id,
+                "event_type": e.event_type.value,
+                "agent": e.agent.value if e.agent else None,
+                "timestamp": e.timestamp.isoformat(),
+                "payload": e.payload,
+            }
+            for e in events
+        ]
+    }
+
+
+@app.get("/api/workflow/{workflow_id}/artifacts")
+async def workflow_artifacts(workflow_id: str):
+    records = storage.get_artifacts(workflow_id)
+    artifacts = []
+    for r in records:
+        content = orchestrator.artifacts.read_artifact(workflow_id, r.artifact_type)
+        artifacts.append({
+            "id": r.id,
+            "type": r.artifact_type.value,
+            "file_path": r.file_path,
+            "version": r.version,
+            "content": content[:5000] if content else None,
+        })
+    return {"artifacts": artifacts}
+
+
+@app.post("/api/workflow/{workflow_id}/run")
+async def run_workflow(workflow_id: str):
+    wf = storage.get_workflow(workflow_id)
+    if not wf:
+        return {"error": "Workflow not found"}
+
+    if workflow_id in active_workflow_threads:
+        t = active_workflow_threads[workflow_id]
+        if t.is_alive():
+            return {"status": "already_running"}
+
+    log.info(f"Starting pipeline for workflow {workflow_id[:8]}: {wf.title}")
+
+    def _run():
+        _run_workflow_pipeline(workflow_id)
+
+    t = threading.Thread(target=_run, daemon=True, name=f"wf-{workflow_id[:8]}")
+    t.start()
+    active_workflow_threads[workflow_id] = t
+    return {"status": "started", "workflow_id": workflow_id}
+
+
+@app.post("/api/workflow/{workflow_id}/approve")
+async def approve_workflow(workflow_id: str, request: Request):
+    body = await request.json() if request.headers.get("content-type") == "application/json" else {}
+    gate = orchestrator.approval.get_pending_approval(workflow_id)
+    if not gate:
+        return {"error": "No pending approval"}
+    orchestrator.approval.resolve_approval(gate.id, True, reviewer="human", comment=body.get("comment", ""))
+    log.info(f"Workflow {workflow_id[:8]} approved by human")
+    return {"status": "approved", "gate_id": gate.id}
+
+
+@app.post("/api/workflow/{workflow_id}/reject")
+async def reject_workflow(workflow_id: str, request: Request):
+    body = await request.json() if request.headers.get("content-type") == "application/json" else {}
+    gate = orchestrator.approval.get_pending_approval(workflow_id)
+    if not gate:
+        return {"error": "No pending approval"}
+    orchestrator.approval.resolve_approval(gate.id, False, reviewer="human", comment=body.get("comment", ""))
+    log.info(f"Workflow {workflow_id[:8]} rejected by human")
+    return {"status": "rejected", "gate_id": gate.id}
+
+
+@app.get("/api/workflows")
+async def list_workflows():
+    workflows = storage.list_workflows()
+    return {
+        "workflows": [
+            {
+                "id": w.id,
+                "title": w.title,
+                "stage": w.stage.value,
+                "created_at": w.created_at.isoformat(),
+                "running": workflow_status.get(w.id, {}).get("running", False),
+            }
+            for w in workflows
+        ]
+    }
+
+
+# ── Traffic inspection API ────────────────────────────────────────
+
+@app.get("/api/traffic/{workflow_id}")
+async def get_traffic(workflow_id: str):
+    entries = traffic_store.get_by_workflow(workflow_id, limit=200)
+    return {"entries": entries}
+
+
+@app.get("/api/traffic-detail/{traffic_id}")
+async def get_traffic_detail(traffic_id: str):
+    entry = traffic_store.get_by_id(traffic_id)
+    if not entry:
+        return {"error": "Not found"}
+    return entry
+
+
+@app.get("/api/traffic-match/{workflow_id}")
+async def match_traffic(workflow_id: str, agent: str = "", ts: float = 0):
+    """Find traffic entry closest to a message timestamp + agent."""
+    entry = traffic_store.find_by_timestamp(workflow_id, agent, ts, window_seconds=60)
+    return entry or {"error": "No matching traffic entry found"}
+
+
+# ── Legacy chat API (preserved) ──────────────────────────────────
 
 @app.get("/api/history")
 async def get_history():
@@ -75,10 +330,8 @@ async def start_chat(request: Request):
     global engine
     body = await request.json() if request.headers.get("content-type") == "application/json" else {}
     topic = body.get("topic", config.chat.topic)
-
     if engine and engine.running:
         return {"status": "already_running"}
-
     engine = ChatEngine(config)
     engine.on_message(broadcast)
     engine.start(topic)
@@ -93,43 +346,178 @@ async def stop_chat():
     return {"status": "not_running"}
 
 
+# ── WebSocket ─────────────────────────────────────────────────────
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     connected_clients.add(websocket)
-
-    # Send existing history
-    if engine:
-        for msg in engine.chat_history:
-            await websocket.send_text(json.dumps(msg, default=str))
-
     try:
         while True:
-            # Keep connection alive; handle client messages if needed
             data = await websocket.receive_text()
             msg = json.loads(data)
-
             if msg.get("action") == "start":
                 topic = msg.get("topic", config.chat.topic)
-                await start_chat_internal(topic)
+                await _start_chat_internal(topic)
             elif msg.get("action") == "stop":
                 if engine:
                     engine.stop()
-            elif msg.get("action") == "human_message":
-                if engine:
-                    name = msg.get("name", "Human")
-                    content = msg.get("content", "")
-                    if content.strip():
-                        await engine.add_human_message(name, content)
     except WebSocketDisconnect:
         connected_clients.discard(websocket)
 
 
-async def start_chat_internal(topic: str):
+async def _start_chat_internal(topic: str):
     global engine
     if engine and engine.running:
         return
-
     engine = ChatEngine(config)
     engine.on_message(broadcast)
     engine.start(topic)
+
+
+# ── Background workflow runner ────────────────────────────────────
+
+MAX_REVIEW_RETRIES = 2
+
+
+def _run_workflow_pipeline(workflow_id: str):
+    """Run the full SDLC pipeline with review-retry loops. Called in a background thread."""
+    wf = storage.get_workflow(workflow_id)
+    if not wf:
+        log.error(f"Workflow {workflow_id} not found")
+        return
+
+    try:
+        _run_pipeline_stages(workflow_id)
+
+        final_wf = storage.get_workflow(workflow_id)
+        update_status(workflow_id, final_wf.stage.value, f"Pipeline finished at {final_wf.stage.value}")
+        log.info(f"Workflow {workflow_id[:8]} completed: {final_wf.stage.value}")
+
+    except Exception as e:
+        tb = traceback.format_exc()
+        log.error(f"Workflow {workflow_id[:8]} FAILED:\n{tb}")
+        update_status(workflow_id, "error", error=f"{type(e).__name__}: {e}")
+
+
+def _run_pipeline_stages(workflow_id: str):
+    """Drive the workflow through all SDLC stages with retry loops for reviews."""
+
+    # ─── Stage 1+2: Spec Generation + Review (with retry) ──────
+    for attempt in range(1, MAX_REVIEW_RETRIES + 2):
+        wf = storage.get_workflow(workflow_id)
+        if wf.stage == WorkflowStage.SPEC_IN_PROGRESS:
+            update_status(workflow_id, "spec_in_progress", f"Product agent generating specification (attempt {attempt})...")
+            orchestrator.run_spec_generation(
+                workflow_id,
+                handlers.make_spec_generator(workflow_id),
+            )
+
+        wf = storage.get_workflow(workflow_id)
+        if wf.stage == WorkflowStage.SPEC_UNDER_REVIEW:
+            update_status(workflow_id, "spec_under_review", f"Architect reviewing spec (attempt {attempt})...")
+            approved = orchestrator.run_spec_review(
+                workflow_id,
+                handlers.make_spec_reviewer(workflow_id),
+                handlers.make_spec_defender(workflow_id),
+            )
+            if approved:
+                log.info(f"[{workflow_id[:8]}] Spec approved on attempt {attempt}")
+                break
+            log.warning(f"[{workflow_id[:8]}] Spec not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
+        else:
+            break
+    else:
+        log.warning(f"[{workflow_id[:8]}] Spec review exhausted retries, force-approving")
+        orchestrator._pm.advance_stage(workflow_id, WorkflowStage.PLAN_IN_PROGRESS)
+
+    # ─── Stage 3+4: Plan Generation + Review (with retry) ──────
+    for attempt in range(1, MAX_REVIEW_RETRIES + 2):
+        wf = storage.get_workflow(workflow_id)
+        if wf.stage == WorkflowStage.PLAN_IN_PROGRESS:
+            update_status(workflow_id, "plan_in_progress", f"Architect generating plan (attempt {attempt})...")
+            orchestrator.run_plan_generation(
+                workflow_id,
+                handlers.make_plan_generator(workflow_id),
+            )
+
+        wf = storage.get_workflow(workflow_id)
+        if wf.stage == WorkflowStage.PLAN_UNDER_REVIEW:
+            update_status(workflow_id, "plan_under_review", f"Dev reviewing plan (attempt {attempt})...")
+            approved = orchestrator.run_plan_review(
+                workflow_id,
+                handlers.make_plan_reviewer(workflow_id),
+                handlers.make_plan_defender(workflow_id),
+            )
+            if approved:
+                log.info(f"[{workflow_id[:8]}] Plan approved on attempt {attempt}")
+                break
+            log.warning(f"[{workflow_id[:8]}] Plan not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
+        else:
+            break
+    else:
+        log.warning(f"[{workflow_id[:8]}] Plan review exhausted retries, force-approving")
+        orchestrator._pm.advance_stage(workflow_id, WorkflowStage.TASKS_GENERATED)
+
+    # ─── Stage 5: Task Generation ──────────────────────────────
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.TASKS_GENERATED:
+        update_status(workflow_id, "tasks_generated", "PM generating task breakdown...")
+        orchestrator.run_task_generation(
+            workflow_id,
+            handlers.make_task_generator(workflow_id),
+        )
+
+    # ─── Stage 6: Task Review (with retry) ─────────────────────
+    for attempt in range(1, MAX_REVIEW_RETRIES + 2):
+        wf = storage.get_workflow(workflow_id)
+        if wf.stage == WorkflowStage.TASKS_UNDER_REVIEW:
+            update_status(workflow_id, "tasks_under_review", f"Reviewing tasks (attempt {attempt})...")
+            cbs = handlers.make_task_reviewers(workflow_id)
+            approved = orchestrator.run_task_review(workflow_id, cbs[0], cbs[1], cbs[2])
+            if approved:
+                log.info(f"[{workflow_id[:8]}] Tasks approved on attempt {attempt}")
+                break
+            log.warning(f"[{workflow_id[:8]}] Tasks not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
+
+            wf = storage.get_workflow(workflow_id)
+            if wf.stage == WorkflowStage.TASKS_GENERATED:
+                update_status(workflow_id, "tasks_generated", "Re-generating tasks after review rejection...")
+                orchestrator.run_task_generation(
+                    workflow_id,
+                    handlers.make_task_generator(workflow_id),
+                )
+        else:
+            break
+    else:
+        log.warning(f"[{workflow_id[:8]}] Task review exhausted retries, force-approving")
+        orchestrator._pm.advance_stage(workflow_id, WorkflowStage.EXECUTION_IN_PROGRESS)
+
+    # ─── Stage 7: Execution ────────────────────────────────────
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.EXECUTION_IN_PROGRESS:
+        update_status(workflow_id, "execution_in_progress", "Dev implementing tasks...")
+        orchestrator.run_execution_phase(
+            workflow_id,
+            handlers.make_dev_implementer(workflow_id),
+            handlers.make_qa_tester(workflow_id),
+        )
+
+    # ─── Stage 8: Final QA ─────────────────────────────────────
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.QUALITY_ASSURANCE:
+        update_status(workflow_id, "quality_assurance", "Final QA review...")
+        orchestrator.run_final_qa(
+            workflow_id,
+            handlers.make_final_qa_callback(workflow_id),
+        )
+
+    # ─── Stage 9: Finalization ─────────────────────────────────
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.FINALIZATION:
+        update_status(workflow_id, "finalization", "Product + QA final signoff...")
+        orchestrator.run_finalization(
+            workflow_id,
+            handlers.make_product_signoff(workflow_id),
+            handlers.make_qa_signoff(workflow_id),
+        )

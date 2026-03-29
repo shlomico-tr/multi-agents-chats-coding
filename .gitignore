@@ -3,3 +3,8 @@ __pycache__/
 .env
 .venv/
 node_modules/
+*.db
+*.log
+.pytest_cache/
+.agents/
+.claude/

@@ -1,0 +1,71 @@
+# Excerpt from agent_skills plan (NOT the full production workflow-config from implementation).
+
+workflow:
+  name: "sdlc-workflow"
+  version: "1.0"
+
+agents:
+  product:
+    display_name: "Product"
+    description: "Translates requirements into specifications"
+    skills: [product-spec-generation, product-defend-spec, product-review-tasks]
+    tools:
+      meridian: true
+      claude_cli: false
+    stages: [spec_in_progress, spec_under_review, tasks_under_review]
+
+  architect:
+    # ...similar structure...
+
+phases:
+  - id: specification
+    stages: [spec_requested, spec_in_progress, spec_under_review, spec_ready, waiting_for_spec_approval]
+    agents: [product, architect]
+    artifacts: [spec.md]
+    approval_required: true
+
+  - id: planning
+    stages: [plan_requested, plan_in_progress, plan_under_review, plan_ready, waiting_for_plan_approval]
+    agents: [architect, dev]
+    artifacts: [plan.md]
+    approval_required: true
+
+  - id: task_breakdown
+    # ...
+
+  - id: execution
+    # ...
+
+  - id: quality_assurance
+    # ...
+
+stage_transitions:
+  spec_in_progress:
+    agent: product
+    skill: product-spec-generation
+    next_on_success: spec_under_review
+    # ...
+
+reviews:
+  spec_review:
+    type: paired_discussion
+    reviewer: architect
+    reviewer_skill: architect-review-spec
+    defender: product
+    defender_skill: product-defend-spec
+    # ...
+
+tools:
+  meridian:
+    type: llm_proxy
+    config_ref: "proxy"
+  claude_cli:
+    type: cli
+    allowed_tools_by_role:
+      dev: [Read, Write, Edit, Bash]
+      qa: [Read, Bash]
+    max_turns:
+      dev_implement: 15
+      dev_fix: 10
+      qa_test: 10
+    timeout_seconds: 300
