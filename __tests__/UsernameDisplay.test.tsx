@@ -34,4 +34,13 @@ describe('UsernameDisplay', () => {
     expect(screen.getByRole('status')).toHaveTextContent('abcdefghijklmnopqrst');
     expect(screen.getByRole('status').textContent).not.toContain('…');
   });
+
+  it('returns to ? when input is cleared', () => {
+    render(<UsernameDisplay />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'alice' } });
+    expect(screen.getByRole('status')).toHaveTextContent('alice');
+    fireEvent.change(input, { target: { value: '' } });
+    expect(screen.getByRole('status')).toHaveTextContent('?');
+  });
 });
