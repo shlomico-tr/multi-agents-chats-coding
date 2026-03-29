@@ -1,4 +1,7 @@
 .circle {
+  position: fixed;
+  top: 0;
+  left: 0;
   border-radius: 50%;
   min-width: 120px;
   min-height: 120px;

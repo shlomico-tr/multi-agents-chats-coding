@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import BouncingCircle from '@/app/components/BouncingCircle';
@@ -39,6 +39,97 @@ describe('BouncingCircle', () => {
     it('enforces minimum 120px width and height', () => {
       expect(css).toMatch(/(min-)?width:\s*120px/);
       expect(css).toMatch(/(min-)?height:\s*120px/);
+    });
+  });
+
+  describe('rAF animation lifecycle', () => {
+    let rafSpy: jest.SpyInstance;
+    let cafSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        return 42 as number;
+      });
+      cafSpy = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      cleanup();
+    });
+
+    it('starts requestAnimationFrame on mount', () => {
+      render(<BouncingCircle username="alice" />);
+      expect(rafSpy).toHaveBeenCalled();
+    });
+
+    it('cancels requestAnimationFrame on unmount', () => {
+      const { unmount } = render(<BouncingCircle username="alice" />);
+      unmount();
+      expect(cafSpy).toHaveBeenCalled();
+    });
+  });
+
+  describe('edge cases', () => {
+    let rafSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      rafSpy = jest.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    });
+
+    afterEach(() => {
+      rafSpy.mockRestore();
+      cleanup();
+    });
+
+    it('renders with an empty username', () => {
+      const { container } = render(<BouncingCircle username="" />);
+      expect(container.firstElementChild).toBeTruthy();
+    });
+
+    it('renders with a single-char username', () => {
+      render(<BouncingCircle username="A" />);
+      expect(screen.getByText('A')).toBeInTheDocument();
+    });
+  });
+
+  describe('collision logic (bounceStep)', () => {
+    let bounceStep: typeof import('@/app/components/BouncingCircle').bounceStep;
+
+    beforeAll(async () => {
+      const mod = await import('@/app/components/BouncingCircle');
+      bounceStep = mod.bounceStep;
+    });
+
+    it('reverses dx when hitting right edge', () => {
+      const result = bounceStep({ x: 900, y: 100, dx: 2, dy: 2, diameter: 120 }, 1000, 800);
+      expect(result.dx).toBe(-2);
+      expect(result.x).toBeLessThanOrEqual(1000 - 120);
+    });
+
+    it('reverses dx when hitting left edge', () => {
+      const result = bounceStep({ x: -5, y: 100, dx: -2, dy: 2, diameter: 120 }, 1000, 800);
+      expect(result.dx).toBe(2);
+      expect(result.x).toBeGreaterThanOrEqual(0);
+    });
+
+    it('reverses dy when hitting bottom edge', () => {
+      const result = bounceStep({ x: 100, y: 700, dx: 2, dy: 2, diameter: 120 }, 1000, 800);
+      expect(result.dy).toBe(-2);
+      expect(result.y).toBeLessThanOrEqual(800 - 120);
+    });
+
+    it('reverses dy when hitting top edge', () => {
+      const result = bounceStep({ x: 100, y: -3, dx: 2, dy: -2, diameter: 120 }, 1000, 800);
+      expect(result.dy).toBe(2);
+      expect(result.y).toBeGreaterThanOrEqual(0);
+    });
+
+    it('does not reverse velocity when within bounds', () => {
+      const result = bounceStep({ x: 100, y: 100, dx: 2, dy: 2, diameter: 120 }, 1000, 800);
+      expect(result.dx).toBe(2);
+      expect(result.dy).toBe(2);
     });
   });
 });
