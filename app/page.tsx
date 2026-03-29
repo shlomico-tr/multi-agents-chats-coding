@@ -1,6 +1,10 @@
-// import {} from '@/components'; // scaffold verification
-// import {} from '@/lib';         // scaffold verification
+import App from "@/components/App";
 
 export default function Page() {
-  return <h1>Hello World</h1>;
+  return (
+    <>
+      <h1>Hello World</h1>
+      <App />
+    </>
+  );
 }
