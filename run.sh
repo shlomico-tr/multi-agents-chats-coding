@@ -50,7 +50,7 @@ docker compose up --build -d
 
 echo ""
 echo "=== Ready! ==="
-echo "Chat UI:          http://localhost:8000"
+echo "Chat UI:          http://localhost:5000"
 echo "Meridian proxy:   http://localhost:3456"
 echo "Telemetry:        http://localhost:3456/telemetry"
 echo ""

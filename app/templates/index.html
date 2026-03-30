@@ -609,6 +609,173 @@
 
         .chain-panel { display: none; }
         .chain-panel.active { display: block; }
+
+        .approval-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.75);
+            z-index: 300;
+            align-items: center;
+            justify-content: center;
+        }
+        .approval-modal.show { display: flex; }
+
+        .approval-panel {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            width: 90vw;
+            max-width: 1100px;
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .approval-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+            background: var(--bg-tertiary);
+        }
+
+        .approval-header h3 {
+            font-size: 1rem;
+            font-weight: 600;
+        }
+
+        .approval-header .gate-badge {
+            padding: 0.25rem 0.75rem;
+            border-radius: 99px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            background: rgba(99,102,241,0.2);
+            color: var(--accent);
+            margin-left: 0.75rem;
+        }
+
+        .approval-body {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+        }
+
+        .approval-main {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1.25rem;
+            min-width: 0;
+        }
+
+        .approval-sidebar {
+            width: 300px;
+            border-left: 1px solid var(--border);
+            overflow-y: auto;
+            padding: 1rem;
+            flex-shrink: 0;
+        }
+
+        .approval-sidebar h4 {
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
+        }
+
+        .related-file-tab {
+            padding: 0.5rem 0.75rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.8125rem;
+            margin-bottom: 0.25rem;
+            color: var(--text-secondary);
+            transition: background 0.15s;
+        }
+        .related-file-tab:hover { background: var(--bg-tertiary); }
+        .related-file-tab.active { background: var(--bg-tertiary); color: var(--text-primary); border-left: 2px solid var(--accent); }
+
+        .related-file-content {
+            margin-top: 0.75rem;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.75rem;
+            font-size: 0.8125rem;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 400px;
+            overflow-y: auto;
+            color: var(--text-secondary);
+        }
+
+        .approval-artifact-content {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem 1.25rem;
+            font-size: 0.875rem;
+            line-height: 1.6;
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-y: auto;
+            max-height: 60vh;
+            color: var(--text-primary);
+        }
+
+        .approval-footer {
+            padding: 1rem 1.5rem;
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 0.75rem;
+            align-items: flex-end;
+        }
+
+        .approval-footer textarea {
+            flex: 1;
+            padding: 0.5rem 0.75rem;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-primary);
+            font-size: 0.875rem;
+            min-height: 60px;
+            resize: vertical;
+        }
+
+        .approval-footer .btn-approve {
+            background: var(--green);
+            border-color: var(--green);
+            color: white;
+            font-weight: 600;
+            padding: 0.625rem 1.5rem;
+        }
+        .approval-footer .btn-approve:hover { opacity: 0.9; }
+
+        .approval-footer .btn-reject {
+            background: var(--red);
+            border-color: var(--red);
+            color: white;
+            font-weight: 600;
+            padding: 0.625rem 1.5rem;
+        }
+        .approval-footer .btn-reject:hover { opacity: 0.9; }
+
+        .approval-reason {
+            padding: 0.75rem 1rem;
+            background: rgba(99,102,241,0.1);
+            border: 1px solid rgba(99,102,241,0.3);
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            font-size: 0.875rem;
+            color: var(--accent);
+        }
     </style>
 </head>
 <body>
@@ -692,6 +859,36 @@
         </div>
     </div>
 
+    <div class="approval-modal" id="approvalModal" onclick="if(event.target===this)return">
+        <div class="approval-panel">
+            <div class="approval-header">
+                <div style="display:flex;align-items:center">
+                    <h3>Human Review Required</h3>
+                    <span class="gate-badge" id="approvalGateType">-</span>
+                </div>
+                <button class="close-btn" onclick="hideApprovalModal()" style="background:none;border:none;color:var(--text-muted);font-size:1.25rem;cursor:pointer">&times;</button>
+            </div>
+            <div class="approval-body">
+                <div class="approval-main">
+                    <div class="approval-reason" id="approvalReason"></div>
+                    <div class="approval-artifact-content" id="approvalArtifactContent">
+                        Loading artifact...
+                    </div>
+                </div>
+                <div class="approval-sidebar" id="approvalSidebar">
+                    <h4>Related Files</h4>
+                    <div id="approvalRelatedTabs"></div>
+                    <div class="related-file-content" id="approvalRelatedContent" style="display:none"></div>
+                </div>
+            </div>
+            <div class="approval-footer">
+                <textarea id="approvalComment" placeholder="Add feedback or instructions (optional)..."></textarea>
+                <button class="btn btn-reject" onclick="submitApproval(false)">Reject</button>
+                <button class="btn btn-approve" onclick="submitApproval(true)">Approve</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         let ws = null;
         let currentWorkflowId = null;
@@ -710,7 +907,8 @@
             plan_in_progress: 'plan', plan_under_review: 'plan',
             tasks_generated: 'tasks', tasks_under_review: 'tasks',
             execution_in_progress: 'exec', quality_assurance: 'qa',
-            finalization: 'qa', done: 'done', blocked: 'blocked', cancelled: 'blocked'
+            finalization: 'qa', done: 'done', blocked: 'blocked', cancelled: 'blocked',
+            awaiting_human: 'qa',
         };
         const PIPELINE_STAGES = [
             'discovery_in_progress',
@@ -768,6 +966,13 @@
                 if (msg.workflow_id && msg.workflow_id !== currentWorkflowId) {
                     if (msg.type === 'workflow_update') loadWorkflows();
                     return;
+                }
+                if (msg.type === 'human_approval_required' && msg.workflow_id === currentWorkflowId) {
+                    showApprovalModal(msg);
+                    return;
+                }
+                if (msg.type === 'approval_resolved' && msg.workflow_id === currentWorkflowId) {
+                    hideApprovalModal();
                 }
                 if (msg.type === 'workflow_update' || msg.type === 'new_message'
                     || msg.type === 'stage_changed' || msg.type === 'workflow_complete') {
@@ -897,6 +1102,17 @@
                         errorEl.textContent = 'Error: ' + overview.pipeline_error;
                     } else {
                         errorEl.style.display = 'none';
+                    }
+
+                    const btnApprove = document.getElementById('btnApprove');
+                    const btnReject = document.getElementById('btnReject');
+                    if (overview.pending_approval) {
+                        btnApprove.style.display = '';
+                        btnReject.style.display = '';
+                        checkAndShowApproval(overview.pending_approval);
+                    } else {
+                        btnApprove.style.display = 'none';
+                        btnReject.style.display = 'none';
                     }
 
                     loadWorkflows();
@@ -1083,20 +1299,102 @@
 
         async function approveWorkflow() {
             if (!currentWorkflowId) return;
-            await fetch(`/api/workflow/${currentWorkflowId}/approve`, {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({comment: 'Approved via UI'}),
-            });
-            refreshWorkflow(currentWorkflowId);
+            showApprovalModalFromApi();
         }
 
         async function rejectWorkflow() {
             if (!currentWorkflowId) return;
-            await fetch(`/api/workflow/${currentWorkflowId}/reject`, {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({comment: 'Rejected via UI'}),
+            showApprovalModalFromApi();
+        }
+
+        let _approvalRelatedFiles = [];
+
+        const GATE_TYPE_LABELS = {
+            spec_approval: 'Specification Review',
+            plan_approval: 'Architecture Plan Review',
+            tasks_approval: 'Task Breakdown Review',
+            qa_human_escalation: 'QA Needs Human Help',
+        };
+
+        function showApprovalModal(msg) {
+            const modal = document.getElementById('approvalModal');
+            document.getElementById('approvalGateType').textContent = GATE_TYPE_LABELS[msg.gate_type] || msg.gate_type;
+            document.getElementById('approvalReason').textContent = msg.reason || 'Please review and approve or reject.';
+            document.getElementById('approvalComment').value = '';
+
+            const artifacts = msg.artifacts || {};
+            const mainKey = Object.keys(artifacts).find(k => artifacts[k]) || '';
+            const mainContent = artifacts[mainKey] || '(No artifact content available)';
+            document.getElementById('approvalArtifactContent').textContent = mainContent;
+
+            _approvalRelatedFiles = msg.related_files || [];
+            renderRelatedFiles();
+            modal.classList.add('show');
+        }
+
+        async function showApprovalModalFromApi() {
+            if (!currentWorkflowId) return;
+            try {
+                const res = await fetch(`/api/workflow/${currentWorkflowId}/approval-context`);
+                const data = await res.json();
+                if (data.error) return;
+                showApprovalModal({
+                    gate_type: data.gate_type,
+                    reason: 'Review the artifact below and approve or provide feedback.',
+                    artifacts: data.artifacts || {},
+                    related_files: data.related_files || [],
+                });
+            } catch(e) {
+                console.error('Failed to load approval context', e);
+            }
+        }
+
+        async function checkAndShowApproval(pendingApproval) {
+            if (!document.getElementById('approvalModal').classList.contains('show')) {
+                await showApprovalModalFromApi();
+            }
+        }
+
+        function renderRelatedFiles() {
+            const tabsEl = document.getElementById('approvalRelatedTabs');
+            const contentEl = document.getElementById('approvalRelatedContent');
+            if (!_approvalRelatedFiles.length) {
+                tabsEl.innerHTML = '<div style="color:var(--text-muted);font-size:0.8125rem">No related files</div>';
+                contentEl.style.display = 'none';
+                return;
+            }
+            tabsEl.innerHTML = _approvalRelatedFiles.map((f, i) =>
+                `<div class="related-file-tab" onclick="showRelatedFile(${i})">${esc(f.name)}</div>`
+            ).join('');
+            contentEl.style.display = 'none';
+        }
+
+        function showRelatedFile(idx) {
+            const file = _approvalRelatedFiles[idx];
+            if (!file) return;
+            document.querySelectorAll('.related-file-tab').forEach((t, i) =>
+                t.classList.toggle('active', i === idx)
+            );
+            const contentEl = document.getElementById('approvalRelatedContent');
+            contentEl.textContent = file.content || '(empty)';
+            contentEl.style.display = 'block';
+        }
+
+        async function submitApproval(approved) {
+            if (!currentWorkflowId) return;
+            const comment = document.getElementById('approvalComment').value.trim();
+            const endpoint = approved ? 'approve' : 'reject';
+            await fetch(`/api/workflow/${currentWorkflowId}/${endpoint}`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({comment: comment || (approved ? 'Approved via UI' : 'Rejected via UI')}),
             });
+            hideApprovalModal();
             refreshWorkflow(currentWorkflowId);
+        }
+
+        function hideApprovalModal() {
+            document.getElementById('approvalModal').classList.remove('show');
         }
 
         function esc(s) {
@@ -1218,7 +1516,10 @@
         }
 
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') hideTrafficModal();
+            if (e.key === 'Escape') {
+                hideTrafficModal();
+                hideApprovalModal();
+            }
         });
 
         loadWorkflows();

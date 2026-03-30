@@ -31,7 +31,7 @@ pip install -q -r requirements.txt
 
 # Kill any existing processes on our ports
 kill $(lsof -ti:3456) 2>/dev/null || true
-kill $(lsof -ti:8000) 2>/dev/null || true
+kill $(lsof -ti:5000) 2>/dev/null || true
 sleep 1
 
 # Start meridian in background
@@ -50,14 +50,14 @@ for i in {1..30}; do
 done
 
 # Start the chat app (local proxy URL)
-echo "Starting chat app on port 8000..."
-AGENTS_CONFIG=agents.yaml uvicorn app.main:app --host 0.0.0.0 --port 8000 &
+echo "Starting chat app on port 5000..."
+AGENTS_CONFIG=agents.yaml uvicorn app.main:app --host 0.0.0.0 --port 5000 &
 APP_PID=$!
 
 sleep 2
 echo ""
 echo "=== Ready! ==="
-echo "Chat UI:          http://localhost:8000"
+echo "Chat UI:          http://localhost:5000"
 echo "Meridian proxy:   http://localhost:3456"
 echo ""
 echo "Press Ctrl+C to stop everything"

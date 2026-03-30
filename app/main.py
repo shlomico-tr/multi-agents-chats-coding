@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import traceback
 from contextlib import asynccontextmanager
 
@@ -19,7 +20,7 @@ from app.core.agent_handlers import AgentHandlers, AgentHandlerConfig
 from app.core.agent_prompts import AgentPrompts
 from app.core.cli_runner import CLIRunner
 from app.core.memory import MemoryManager
-from app.core.models import WorkflowStage, AgentRole
+from app.core.models import WorkflowStage, AgentRole, ApprovalStatus, ArtifactType
 from app.core.traffic_store import TrafficStore
 
 logging.basicConfig(
@@ -101,6 +102,18 @@ def _on_orchestrator_message(workflow_id: str, agent: str, content: str) -> None
 orchestrator.on_message(_on_orchestrator_message)
 
 
+def _on_orchestrator_approval_required(workflow_id: str, gate_type: str, reason: str) -> None:
+    """Broadcast human_approval_required from orchestrator-internal gates (e.g. QA escalation)."""
+    gate = orchestrator.approval.get_pending_approval(workflow_id)
+    if not gate:
+        return
+    context = orchestrator.get_approval_context(workflow_id, gate_type)
+    _broadcast_human_approval_required(workflow_id, gate, reason, context)
+
+
+orchestrator.on_approval_required(_on_orchestrator_approval_required)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _loop
@@ -115,6 +128,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Multi-Agent Workflow Engine", lifespan=lifespan)
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 async def broadcast(message: dict):
@@ -265,7 +283,7 @@ async def workflow_artifacts(workflow_id: str):
             "type": r.artifact_type.value,
             "file_path": r.file_path,
             "version": r.version,
-            "content": content[:5000] if content else None,
+            "content": content[:50000] if content else None,
         })
     return {"artifacts": artifacts}
 
@@ -300,6 +318,12 @@ async def approve_workflow(workflow_id: str, request: Request):
         return {"error": "No pending approval"}
     orchestrator.approval.resolve_approval(gate.id, True, reviewer="human", comment=body.get("comment", ""))
     log.info(f"Workflow {workflow_id[:8]} approved by human")
+    await broadcast({
+        "type": "approval_resolved",
+        "workflow_id": workflow_id,
+        "gate_id": gate.id,
+        "approved": True,
+    })
     return {"status": "approved", "gate_id": gate.id}
 
 
@@ -311,7 +335,27 @@ async def reject_workflow(workflow_id: str, request: Request):
         return {"error": "No pending approval"}
     orchestrator.approval.resolve_approval(gate.id, False, reviewer="human", comment=body.get("comment", ""))
     log.info(f"Workflow {workflow_id[:8]} rejected by human")
+    await broadcast({
+        "type": "approval_resolved",
+        "workflow_id": workflow_id,
+        "gate_id": gate.id,
+        "approved": False,
+    })
     return {"status": "rejected", "gate_id": gate.id}
+
+
+@app.get("/api/workflow/{workflow_id}/approval-context")
+async def get_approval_context(workflow_id: str):
+    """Return pending approval gate info plus full artifact content for the UI modal."""
+    gate = orchestrator.approval.get_pending_approval(workflow_id)
+    if not gate:
+        return {"error": "No pending approval"}
+    context = orchestrator.get_approval_context(workflow_id, gate.gate_type)
+    return {
+        "gate_id": gate.id,
+        "gate_type": gate.gate_type,
+        **context,
+    }
 
 
 @app.get("/api/workflows")
@@ -425,6 +469,45 @@ async def _start_chat_internal(topic: str):
 # ── Background workflow runner ────────────────────────────────────
 
 MAX_REVIEW_RETRIES = 2
+APPROVAL_POLL_INTERVAL = 2  # seconds
+
+
+def _request_human_gate(workflow_id: str, gate_type: str, reason: str) -> bool:
+    """Create a human approval gate, broadcast to UI, and block until resolved.
+
+    Returns True if approved, False if rejected.
+    """
+    gate = orchestrator.approval.request_approval(workflow_id, gate_type)
+    log.info(f"[{workflow_id[:8]}] Human gate requested: {gate_type} (gate={gate.id[:8]})")
+    update_status(workflow_id, "awaiting_human", f"Waiting for human: {reason}")
+
+    context = orchestrator.get_approval_context(workflow_id, gate_type)
+    _broadcast_human_approval_required(workflow_id, gate, reason, context)
+
+    while True:
+        refreshed = orchestrator.approval.get_pending_approval(workflow_id)
+        if refreshed is None or refreshed.id != gate.id:
+            resolved = orchestrator.approval._find_approval(gate.id)
+            is_approved = resolved.status == ApprovalStatus.APPROVED
+            log.info(f"[{workflow_id[:8]}] Human gate resolved: {gate_type} -> {'approved' if is_approved else 'rejected'}")
+            return is_approved
+        time.sleep(APPROVAL_POLL_INTERVAL)
+
+
+def _broadcast_human_approval_required(
+    workflow_id: str, gate, reason: str, context: dict
+):
+    payload = {
+        "type": "human_approval_required",
+        "workflow_id": workflow_id,
+        "gate_id": gate.id,
+        "gate_type": gate.gate_type,
+        "reason": reason,
+        "artifacts": context.get("artifacts", {}),
+        "related_files": context.get("related_files", []),
+    }
+    if _loop and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast(payload), _loop)
 
 
 def _run_workflow_pipeline(workflow_id: str):
@@ -448,7 +531,7 @@ def _run_workflow_pipeline(workflow_id: str):
 
 
 def _run_pipeline_stages(workflow_id: str):
-    """Drive the workflow through all SDLC stages with retry loops for reviews."""
+    """Drive the workflow through all SDLC stages with human gates after each review."""
 
     # ─── Stage 0: Discovery ──────────────────────────────────
     wf = storage.get_workflow(workflow_id)
@@ -459,7 +542,7 @@ def _run_pipeline_stages(workflow_id: str):
             handlers.make_discovery_handler(workflow_id),
         )
 
-    # ─── Stage 1+2: Spec Generation + Review (with retry) ──────
+    # ─── Stage 1+2: Spec Generation + Review ─────────────────
     for attempt in range(1, MAX_REVIEW_RETRIES + 2):
         wf = storage.get_workflow(workflow_id)
         if wf.stage == WorkflowStage.SPEC_IN_PROGRESS:
@@ -478,16 +561,28 @@ def _run_pipeline_stages(workflow_id: str):
                 handlers.make_spec_defender(workflow_id),
             )
             if approved:
-                log.info(f"[{workflow_id[:8]}] Spec approved on attempt {attempt}")
+                log.info(f"[{workflow_id[:8]}] Spec approved by AI on attempt {attempt}")
                 break
             log.warning(f"[{workflow_id[:8]}] Spec not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
         else:
             break
     else:
-        log.warning(f"[{workflow_id[:8]}] Spec review exhausted retries, force-approving")
+        log.warning(f"[{workflow_id[:8]}] Spec review exhausted AI retries — escalating to human")
         orchestrator._pm.advance_stage(workflow_id, WorkflowStage.PLAN_IN_PROGRESS)
 
-    # ─── Stage 3+4: Plan Generation + Review (with retry) ──────
+    # Human gate: review spec before planning
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.PLAN_IN_PROGRESS:
+        human_approved = _request_human_gate(
+            workflow_id, "spec_approval",
+            "Review the specification before planning begins",
+        )
+        if not human_approved:
+            log.info(f"[{workflow_id[:8]}] Human rejected spec — regenerating")
+            orchestrator._pm.advance_stage(workflow_id, WorkflowStage.SPEC_IN_PROGRESS)
+            return _run_pipeline_stages(workflow_id)
+
+    # ─── Stage 3+4: Plan Generation + Review ─────────────────
     for attempt in range(1, MAX_REVIEW_RETRIES + 2):
         wf = storage.get_workflow(workflow_id)
         if wf.stage == WorkflowStage.PLAN_IN_PROGRESS:
@@ -506,14 +601,26 @@ def _run_pipeline_stages(workflow_id: str):
                 handlers.make_plan_defender(workflow_id),
             )
             if approved:
-                log.info(f"[{workflow_id[:8]}] Plan approved on attempt {attempt}")
+                log.info(f"[{workflow_id[:8]}] Plan approved by AI on attempt {attempt}")
                 break
             log.warning(f"[{workflow_id[:8]}] Plan not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
         else:
             break
     else:
-        log.warning(f"[{workflow_id[:8]}] Plan review exhausted retries, force-approving")
+        log.warning(f"[{workflow_id[:8]}] Plan review exhausted AI retries — escalating to human")
         orchestrator._pm.advance_stage(workflow_id, WorkflowStage.TASKS_GENERATED)
+
+    # Human gate: review plan before task breakdown
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.TASKS_GENERATED:
+        human_approved = _request_human_gate(
+            workflow_id, "plan_approval",
+            "Review the architecture plan before task breakdown begins",
+        )
+        if not human_approved:
+            log.info(f"[{workflow_id[:8]}] Human rejected plan — regenerating")
+            orchestrator._pm.advance_stage(workflow_id, WorkflowStage.PLAN_IN_PROGRESS)
+            return _run_pipeline_stages(workflow_id)
 
     # ─── Stage 5: Task Generation ──────────────────────────────
     wf = storage.get_workflow(workflow_id)
@@ -524,7 +631,7 @@ def _run_pipeline_stages(workflow_id: str):
             handlers.make_task_generator(workflow_id),
         )
 
-    # ─── Stage 6: Task Review (with retry) ─────────────────────
+    # ─── Stage 6: Task Review ────────────────────────────────
     for attempt in range(1, MAX_REVIEW_RETRIES + 2):
         wf = storage.get_workflow(workflow_id)
         if wf.stage == WorkflowStage.TASKS_UNDER_REVIEW:
@@ -532,7 +639,7 @@ def _run_pipeline_stages(workflow_id: str):
             cbs = handlers.make_task_reviewers(workflow_id)
             approved = orchestrator.run_task_review(workflow_id, cbs[0], cbs[1], cbs[2])
             if approved:
-                log.info(f"[{workflow_id[:8]}] Tasks approved on attempt {attempt}")
+                log.info(f"[{workflow_id[:8]}] Tasks approved by AI on attempt {attempt}")
                 break
             log.warning(f"[{workflow_id[:8]}] Tasks not approved, attempt {attempt}/{MAX_REVIEW_RETRIES + 1}")
 
@@ -546,8 +653,20 @@ def _run_pipeline_stages(workflow_id: str):
         else:
             break
     else:
-        log.warning(f"[{workflow_id[:8]}] Task review exhausted retries, force-approving")
+        log.warning(f"[{workflow_id[:8]}] Task review exhausted AI retries — escalating to human")
         orchestrator._pm.advance_stage(workflow_id, WorkflowStage.EXECUTION_IN_PROGRESS)
+
+    # Human gate: review tasks before execution
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.EXECUTION_IN_PROGRESS:
+        human_approved = _request_human_gate(
+            workflow_id, "tasks_approval",
+            "Review the task breakdown before implementation begins",
+        )
+        if not human_approved:
+            log.info(f"[{workflow_id[:8]}] Human rejected tasks — regenerating")
+            orchestrator._pm.advance_stage(workflow_id, WorkflowStage.TASKS_GENERATED)
+            return _run_pipeline_stages(workflow_id)
 
     # ─── Stage 7: Execution ────────────────────────────────────
     wf = storage.get_workflow(workflow_id)

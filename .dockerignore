@@ -1,6 +1,48 @@
+# Version control
+.git
+.gitignore
+
+# Docs / local artifacts
+README.md
+*.log
+.DS_Store
+
+# Node.js
+node_modules
+.next
+dist
+
+# Python
 __pycache__
 *.pyc
-.git
-.env
 .venv
-node_modules
+venv
+
+# Env and secrets
+.env
+.env.local
+.env*.local
+*.env
+
+# Local database
+dev.db
+dev.db-journal
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Test / IDE artifacts
+tests/
+__tests__
+__mocks__
+e2e/
+test-results/
+.pytest_cache
+.cursor
+.claude
+.agents
+.specify
+docs/
+scripts/
+artifacts/

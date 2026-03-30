@@ -22,7 +22,7 @@ class DiscussionEngine:
         pm: PMControlPlane,
         storage: SQLiteStorage,
         event_log: EventLog,
-        max_rounds: int = 4,
+        max_rounds: int = 6,
     ) -> None:
         self.pm = pm
         self.storage = storage

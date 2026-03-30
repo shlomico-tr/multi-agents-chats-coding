@@ -57,17 +57,29 @@ When reporting issues, classify each:
 
 ## Output Format
 
-For approval:
+Use this EXACT structured format for each checklist item:
+
 ```
-APPROVED
-The spec is technically feasible. Key architectural notes: [brief summary]
+[PASS] Technical feasibility — Section FR-1..FR-5: All requirements are implementable with .NET 8 + Cosmos DB.
+[FAIL] Security considerations — Section NFR: No mention of authentication or authorization for API endpoints.
+...
+
+NOT APPROVED
+
+ISSUE [Critical]: No authentication mechanism specified (Section NFR)
+  - Required change: Add FR for API authentication via eToro STS tokens
+ISSUE [Major]: NFR-2 response time target of "sub-100ms" is unrealistic for Cosmos cross-partition queries
+  - Required change: Revise to "sub-500ms p95" or add caching requirement
 ```
 
-For issues:
+For approval (all items [PASS]):
 ```
-ISSUE [Critical]: FR-5 requires real-time sync but no WebSocket/SSE infrastructure is specified
-ISSUE [Major]: NFR-2 states "sub-100ms response" but the data model implies joins across 3 tables
-ISSUE [Minor]: Consider specifying cache invalidation strategy for requirement FR-8
+[PASS] Technical feasibility — ...
+[PASS] Scalability implications — ...
+... (all 10 items)
+
+APPROVED
+The spec is technically sound. Key notes: [brief summary]
 ```
 
 ## Reference Skills
@@ -78,6 +90,8 @@ ISSUE [Minor]: Consider specifying cache invalidation strategy for requirement F
 
 ## Lessons Learned
 
-- **Never approve with caveats.** In v1, agents listed concerns then said APPROVED anyway. The APPROVED keyword must only appear as the very first word when ALL checklist items genuinely pass with zero issues. "Minor observations" ARE issues.
-- **Depth over speed.** A thorough 3-round discussion that catches real problems is more valuable than a quick rubber-stamp. Downstream agents (PM, Dev, QA) inherit every flaw not caught here.
-- **Explicit pass/fail per item.** Go through each checklist item and explicitly state pass or fail. Do not summarize with "looks good overall."
+- **Never approve with caveats.** The APPROVED keyword must only appear when ALL checklist items are [PASS]. "Minor observations" ARE issues.
+- **Depth over speed.** A thorough multi-round discussion that catches real problems is more valuable than a quick rubber-stamp. Downstream agents inherit every flaw not caught here.
+- **Explicit pass/fail per item.** Go through each checklist item and explicitly state [PASS] or [FAIL] with citations to the spec section. Do not summarize with "looks good overall."
+- **Human review follows.** After AI consensus, a human reviewer sees your evaluation. Your thoroughness directly determines the quality of the human's decision. Sloppy reviews waste human time.
+- **Revisions must be concrete.** When requesting changes, state the exact section and what the revised text should be. "Needs more detail" is not actionable.

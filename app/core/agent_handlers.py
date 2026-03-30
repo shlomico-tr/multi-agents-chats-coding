@@ -31,17 +31,24 @@ meridian_log = logging.getLogger("meridian.traffic")
 
 _REVIEW_FORMAT_INSTRUCTION = (
     "\n\nCRITICAL RULES FOR REVIEWING:\n"
-    "1. Go through EVERY item in your review checklist — state PASS or FAIL for each with 1-2 sentences.\n"
-    "2. If you find Critical or Major issues, start with 'NOT APPROVED' then list issues with severity.\n"
-    "3. If only Minor issues exist that don't block implementation, you MAY approve: 'APPROVED' with notes.\n"
-    "4. When ALL items genuinely pass, say 'APPROVED' with your checklist summary.\n"
-    "5. Do NOT rubber-stamp — always show your checklist evaluation. But DO approve when the artifact is sound.\n"
-    "6. Focus on real technical issues, not style nitpicks. If the project is simple, the review can be concise."
+    "1. Go through EVERY checklist item. For each, write:\n"
+    "   [PASS] or [FAIL] — Item Name — cite the specific section/line in the artifact.\n"
+    "2. If ANY item is [FAIL] with Critical or Major severity: start with 'NOT APPROVED'.\n"
+    "3. Do NOT approve with caveats. If you list concerns, you CANNOT also say APPROVED.\n"
+    "4. When ALL items are [PASS]: say 'APPROVED' as the very first word.\n"
+    "5. For FAIL items, state: severity (Critical/Major/Minor), the exact problem,\n"
+    "   and what specific change is needed to fix it.\n"
+    "6. A human reviewer will see your evaluation. Be thorough and precise — your review\n"
+    "   directly determines whether the artifact proceeds to the next stage.\n"
+    "7. Do NOT rubber-stamp. Do NOT summarize with 'looks good overall' — evaluate each item.\n"
+    "8. When defending/revising, quote the EXACT text being changed (old -> new).\n"
+    "   Vague promises like 'I will update that section' are not acceptable."
 )
 
 _REVIEW_REMINDER = (
     "\n\n[REMINDER: Start with APPROVED or NOT APPROVED as the very first word. "
-    "Show your checklist evaluation. Approve when sound — reject only for Critical/Major issues.]"
+    "Provide [PASS]/[FAIL] per checklist item with citations. "
+    "A human will review your evaluation before the pipeline proceeds.]"
 )
 
 
@@ -744,12 +751,21 @@ class AgentHandlers:
                     {
                         "role": "user",
                         "content": (
-                            f"Review the following specification against your full checklist. "
-                            f"Go through EACH of these items and state PASS or FAIL with reasoning:\n"
-                            f"1. Technical feasibility\n2. Scalability implications\n3. Performance constraints\n"
-                            f"4. Data model implications\n5. API surface area\n6. Security considerations\n"
-                            f"7. Infrastructure requirements\n8. Integration points\n"
-                            f"9. Conflicting requirements\n10. Missing technical constraints\n\n"
+                            f"Review the following specification. Use this EXACT format for each item:\n\n"
+                            f"[PASS] or [FAIL] — Item Name — cite the spec section + 1-2 sentence reasoning\n\n"
+                            f"Checklist:\n"
+                            f"1. Technical feasibility — can each FR be built with reasonable effort?\n"
+                            f"2. Scalability implications — any requirements that won't scale without design?\n"
+                            f"3. Performance constraints — are NFRs realistic and measurable?\n"
+                            f"4. Data model implications — is the implied data model sound?\n"
+                            f"5. API surface area — is the API design reasonable and consistent?\n"
+                            f"6. Security considerations — auth, authorization, data protection addressed?\n"
+                            f"7. Infrastructure requirements — queues, caches, storage identified?\n"
+                            f"8. Integration points — external dependencies identified and feasible?\n"
+                            f"9. Conflicting requirements — any contradictions between requirements?\n"
+                            f"10. Missing technical constraints — unstated assumptions that need to be explicit?\n\n"
+                            f"After the checklist, state your verdict: APPROVED or NOT APPROVED.\n"
+                            f"APPROVED only if ALL items are [PASS]. Any [FAIL] means NOT APPROVED.\n\n"
                             f"## Specification\n\n{spec_content}"
                             + _REVIEW_REMINDER
                         ),
@@ -781,6 +797,11 @@ class AgentHandlers:
         def callback(history: list[dict]) -> str:
             system = self._prompts.build_system_prompt(
                 AgentRole.PRODUCT, "product-defend-spec"
+            )
+            system += (
+                "\n\nWhen revising the spec based on reviewer feedback, you MUST quote the exact text "
+                "being changed (old text -> new text). Do not say 'I will update that section' — "
+                "show the precise revision."
             )
             messages = self._history_to_messages(history, AgentRole.PRODUCT)
             clone_path = self._get_clone_path(workflow_id)
@@ -865,11 +886,20 @@ class AgentHandlers:
                     {
                         "role": "user",
                         "content": (
-                            f"Review the following implementation plan against your full checklist. "
-                            f"Go through EACH of these items and state PASS or FAIL with reasoning:\n"
-                            f"1. Implementability\n2. Unclear requirements\n3. Missing edge cases\n"
-                            f"4. Unrealistic estimates\n5. Developer experience\n6. Testing strategy\n"
-                            f"7. Local development\n8. Dependencies\n9. Migration path\n\n"
+                            f"Review the following implementation plan. Use this EXACT format for each item:\n\n"
+                            f"[PASS] or [FAIL] — Item Name — cite the plan section + 1-2 sentence reasoning\n\n"
+                            f"Checklist:\n"
+                            f"1. Implementability — can each task be built with the specified tech stack?\n"
+                            f"2. Unclear requirements — any tasks vague enough to cause guesswork?\n"
+                            f"3. Missing edge cases — error handling, empty states, boundaries addressed?\n"
+                            f"4. Unrealistic estimates — any phases disproportionately complex?\n"
+                            f"5. Developer experience — is build/test/debug workflow considered?\n"
+                            f"6. Testing strategy — is it clear how each component will be tested?\n"
+                            f"7. Local development — can the system be run and tested locally?\n"
+                            f"8. Dependencies — are external library/service deps pinned and available?\n"
+                            f"9. Migration path — if existing data/state, is migration addressed?\n\n"
+                            f"After the checklist, state your verdict: APPROVED or NOT APPROVED.\n"
+                            f"APPROVED only if ALL items are [PASS]. Any [FAIL] means NOT APPROVED.\n\n"
                             f"## Implementation Plan\n\n{plan_content}"
                             + _REVIEW_REMINDER
                         ),
@@ -901,6 +931,11 @@ class AgentHandlers:
         def callback(history: list[dict]) -> str:
             system = self._prompts.build_system_prompt(
                 AgentRole.ARCHITECT, "architect-defend-plan"
+            )
+            system += (
+                "\n\nWhen revising the plan based on reviewer feedback, you MUST quote the exact text "
+                "being changed (old text -> new text). Do not say 'I will update that section' — "
+                "show the precise revision. Include trade-off justifications with concrete numbers."
             )
             messages = self._history_to_messages(history, AgentRole.ARCHITECT)
             clone_path = self._get_clone_path(workflow_id)
@@ -1192,31 +1227,56 @@ class AgentHandlers:
                     f"**Phase**: {phase_num} — {phase_title}\n"
                     f"**Tasks implemented**: {task.description}\n\n"
                     f"## Dev Implementation Output\n\n{dev_output[:3000]}\n\n"
-                    f"## QA Instructions\n\n"
-                    f"1. Run `dotnet build` — the project MUST compile.\n"
-                    f"2. Run `dotnet test` — ALL unit and component tests MUST pass.\n"
-                    f"3. Read specs/*/spec.md and specs/*/plan.md to understand what "
-                    f"Phase {phase_num} should deliver.\n"
-                    f"4. Start the service locally:\n"
-                    f"   Find the .Api project and run it with `dotnet run`.\n"
-                    f"   Wait for it to listen, then test with real HTTP calls.\n"
-                    f"5. Test health: GET /api/healthcheck, GET /api/liveness\n"
-                    f"6. Test every endpoint that Phase {phase_num} adds or modifies:\n"
-                    f"   - Happy-path requests with valid data\n"
-                    f"   - Invalid input (missing required fields, wrong types)\n"
-                    f"   - Edge cases (empty strings, boundary values)\n"
-                    f"7. Verify Swagger at /swagger/v1/swagger.json includes new endpoints.\n"
-                    f"8. Stop the service when done.\n\n"
+                    f"## QA Instructions — MANDATORY STEPS\n\n"
+                    f"### Step 0: Fix local config for testing\n"
+                    f"Before running the service, check the .Api project's appsettings.json for placeholder\n"
+                    f"values like `[YourKeyVaultUri]`, `[YourCosmosUri]`, etc. If found:\n"
+                    f"- Comment out or disable KeyVault configuration in Bootstrapper/Startup\n"
+                    f"- Set IsDevelopment=true or ASPNETCORE_ENVIRONMENT=Development\n"
+                    f"- Replace placeholder URIs with 'https://localhost' or remove the lines\n"
+                    f"- The goal is to make `dotnet run` start successfully on localhost\n"
+                    f"- If Cosmos DB is required, use the Cosmos DB Emulator URI or disable the repo\n"
+                    f"  with an in-memory fallback for local testing\n\n"
+                    f"### Step 1: Build\n"
+                    f"Run `dotnet build` — the project MUST compile with 0 errors.\n\n"
+                    f"### Step 2: Run tests\n"
+                    f"Run `dotnet test` — ALL unit and component tests MUST pass.\n\n"
+                    f"### Step 3: Start the service\n"
+                    f"Find the .Api project (look for the csproj with Sdk=\"Microsoft.NET.Sdk.Web\").\n"
+                    f"Run it with `dotnet run --project <path>` or set ASPNETCORE_URLS=http://localhost:5000\n"
+                    f"Wait up to 30 seconds for it to start listening.\n"
+                    f"**If the service fails to start:** This is a FAIL. Do NOT fall back to component\n"
+                    f"tests and report PASS. Write a FAIL report with a HUMAN ACTION REQUIRED section\n"
+                    f"explaining what config/infra the human needs to provide.\n\n"
+                    f"### Step 4: Real HTTP calls (non-negotiable)\n"
+                    f"Using curl against the running service:\n"
+                    f"- GET /api/healthcheck — must return 200\n"
+                    f"- GET /api/liveness — must return 200\n"
+                    f"- Test EVERY endpoint that Phase {phase_num} adds or modifies:\n"
+                    f"  * Happy-path requests with valid data — capture status + response body\n"
+                    f"  * Invalid input (missing fields, wrong types) — expect 4xx\n"
+                    f"  * Edge cases (empty strings, boundary values)\n"
+                    f"- GET /swagger/v1/swagger.json — must return 200 with endpoint definitions\n\n"
+                    f"### Step 5: Stop the service\n"
+                    f"Kill the dotnet process when done testing.\n\n"
+                    f"### Step 6: Write report\n"
                     f"Write results to specs/qa-phase-{phase_num}-report.md.\n"
-                    f"Start the file with a single word: PASS or FAIL.\n"
-                    f"Every test MUST use actual curl commands — do NOT assume anything passes."
+                    f"First line: PASS or FAIL (single word, nothing else on that line).\n\n"
+                    f"CRITICAL RULES:\n"
+                    f"- Every test MUST use actual curl/wget commands against the running service.\n"
+                    f"- Do NOT use component test results as a substitute for live HTTP testing.\n"
+                    f"- If the service cannot start due to config/infra issues (KeyVault, DB, etc.),\n"
+                    f"  report FAIL with 'HUMAN ACTION REQUIRED: <what the human needs to fix>'.\n"
+                    f"- Capture and include the actual HTTP status codes and response bodies.\n"
+                    f"- Do NOT report PASS if you didn't actually make real HTTP calls to the service."
                 )
                 success, output = self._call_cli(
                     prompt, AgentRole.QA, None,
                     workflow_id=wf_id, agent=f"qa:phase-{phase_num}-test",
                     cwd=clone_path,
                 )
-                passed = "FAIL" not in output.upper()[:50] and success
+
+                passed = self._check_qa_report(clone_path, phase_num, output, success)
                 return passed, output
 
             # Fallback: standard QA
@@ -1236,6 +1296,47 @@ class AgentHandlers:
             return passed, output
 
         return callback
+
+    def _check_qa_report(
+        self,
+        clone_path: str,
+        phase_num: int,
+        cli_output: str,
+        cli_success: bool,
+    ) -> bool:
+        """Read the QA report file from the repo and determine pass/fail.
+
+        Prefers the actual file over CLI output heuristics. If the report file
+        exists, its first non-empty line determines the verdict. Falls back to
+        checking CLI output if the file doesn't exist.
+        """
+        import os
+        report_path = os.path.join(clone_path, f"specs/qa-phase-{phase_num}-report.md")
+        try:
+            with open(report_path, encoding="utf-8") as f:
+                first_line = ""
+                for line in f:
+                    stripped = line.strip()
+                    if stripped:
+                        first_line = stripped.upper()
+                        break
+                if first_line.startswith("PASS"):
+                    log.info(f"[qa] Report file {report_path}: PASS")
+                    return True
+                elif first_line.startswith("FAIL"):
+                    log.info(f"[qa] Report file {report_path}: FAIL")
+                    return False
+                else:
+                    log.warning(f"[qa] Report file {report_path} first line unclear: {first_line[:60]}")
+        except FileNotFoundError:
+            log.warning(f"[qa] Report file not found: {report_path} — falling back to CLI output")
+        except Exception as e:
+            log.warning(f"[qa] Error reading report {report_path}: {e}")
+
+        if not cli_success:
+            return False
+        upper = cli_output.upper()[:200]
+        return "FAIL" not in upper
 
     # ── Dev bug fix (Claude CLI) ─────────────────────────────────────
 

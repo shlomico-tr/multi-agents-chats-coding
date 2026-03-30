@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "resources": {
+    "keyvault": {
+      "enabled": false,
+      "reason": "No runtime secrets needed beyond environment variables"
+    }
+  }
+}

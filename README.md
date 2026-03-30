@@ -1,29 +1,79 @@
-# Hello World Site
+# Multi-Agent Workflow Engine
 
-A minimal, single-file static "Hello, World!" web page.
+A multi-agent SDLC workflow engine that orchestrates Product, Architect, Dev, PM, and QA agents through specification, planning, task generation, implementation, and quality assurance stages. Powered by FastAPI with a real-time WebSocket UI.
 
-## HTML Validation
+## Tech Stack
 
-This project validates `index.html` against the [W3C Nu HTML Checker](https://validator.w3.org/nu/) to ensure standards-compliant HTML5 with zero errors.
+| Layer | Technology |
+|-------|-----------|
+| Runtime | Python 3.12 |
+| Framework | FastAPI + Uvicorn |
+| Container | Azure Container Apps |
+| Real-time | WebSockets |
+| Storage | SQLite (in-memory/ephemeral in container) |
 
-### How it works
+## Flow Diagram
 
-The Playwright test at `e2e/w3c-validation.spec.ts` reads `index.html` from disk, POSTs its contents to the W3C Nu HTML Checker online API (`https://validator.w3.org/nu/?out=json`), and asserts that the response contains zero messages with `type === "error"`.
-
-### Running the validation
-
-```bash
-npx playwright test e2e/w3c-validation.spec.ts
+```mermaid
+graph TD
+    A[User creates workflow] --> B[Product Agent: Spec Generation]
+    B --> C[Architect Agent: Spec Review]
+    C --> D[Human Approval Gate]
+    D --> E[Architect Agent: Plan Generation]
+    E --> F[Dev Agent: Plan Review]
+    F --> G[Human Approval Gate]
+    G --> H[PM Agent: Task Generation]
+    H --> I[Multi-Agent Task Review]
+    I --> J[Human Approval Gate]
+    J --> K[Dev Agent: Implementation]
+    K --> L[QA Agent: Testing]
+    L --> M[Final QA + Signoff]
+    M --> N[Done]
 ```
 
-Or as part of the full test suite:
+## Project Owner
 
-```bash
-npx playwright test
-```
+| Role | Contact |
+|------|---------|
+| Owning team | SDD Super Agent |
+| Primary contact | shlomico@etoro.com |
+
+## Local Development
 
 ### Prerequisites
 
-- Node.js with `fetch` support (v18+)
-- Internet access (the test calls the W3C online API)
-- Playwright browsers installed (`npx playwright install`)
+- Python 3.12
+- Git
+- Node.js 18+ (for Meridian proxy)
+- Claude CLI (authenticated)
+
+### Setup
+
+1. Clone the repository
+2. Copy the example env file and fill in your local values:
+   ```bash
+   cp .env.example .env.local
+   ```
+3. Install dependencies:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+4. Start the app:
+   ```bash
+   ./run_local.sh
+   ```
+
+The app runs at http://localhost:5000.
+
+> **Note:** Platform-managed variables are set automatically when you deploy.
+> You do not need Azure access to develop locally.
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+The app runs at http://localhost:5000.

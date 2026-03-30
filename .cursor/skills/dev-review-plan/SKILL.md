@@ -45,17 +45,28 @@ description: >-
 
 ## Output Format
 
-For approval:
+Use this EXACT structured format for each checklist item:
+
 ```
-APPROVED
-Plan is implementable. Notes: [any implementation considerations]
+[PASS] Implementability — Phase 1-3: All tasks are buildable with .NET 8 + Cosmos DB as specified.
+[FAIL] Testing strategy — Phase 2: No mention of how the caching layer will be tested. Need component test approach.
+...
+
+NOT APPROVED
+
+CONCERN [Major]: Phase 2 "Build real-time sync" lacks WebSocket implementation details
+  - Plan section: Phase 2, Task 3
+  - Required change: Add specific WebSocket library, connection handling, and reconnect strategy
 ```
 
-For issues:
+For approval (all items [PASS]):
 ```
-CONCERN: Phase 2 task "Build real-time sync" lacks WebSocket implementation details
-CONCERN: No testing strategy specified for the data migration in Phase 1
-CONCERN: The plan assumes PostgreSQL but doesn't specify connection pooling strategy
+[PASS] Implementability — ...
+[PASS] Unclear requirements — ...
+... (all 9 items)
+
+APPROVED
+Plan is implementable. Key notes: [brief summary]
 ```
 
 ## Reference Skills
@@ -69,6 +80,8 @@ CONCERN: The plan assumes PostgreSQL but doesn't specify connection pooling stra
 
 ## Lessons Learned
 
-- **Never approve with caveats.** In v1, agents listed "non-blocking notes" and "minor gaps" then approved anyway. These ARE issues -- raise them, do not approve with qualifications.
-- **Think about TDD feasibility.** For each phase, ask: "Can I write a failing test for every task here?" If not, the plan lacks enough detail for TDD-based implementation.
-- **Plan detail determines task quality.** Vague plans produce vague tasks, which produce "Untitled" implementations. Push for specificity here to prevent downstream failures.
+- **Never approve with caveats.** "Non-blocking notes" and "minor gaps" ARE issues -- raise them, do not approve with qualifications.
+- **Think about TDD feasibility.** For each phase, ask: "Can I write a failing test for every task here?" If not, the plan lacks enough detail.
+- **Plan detail determines task quality.** Vague plans produce vague tasks, which produce failed implementations. Push for specificity here.
+- **Human review follows.** After AI consensus, a human reviewer sees your evaluation. Your thoroughness directly determines whether the plan is ready for implementation.
+- **Cite plan sections.** For each [FAIL], reference the specific phase and task that has the problem.

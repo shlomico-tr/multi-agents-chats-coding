@@ -1,12 +1,32 @@
 __pycache__/
 *.pyc
-.env
 .venv/
 node_modules/
 .next/
 next-env.d.ts
-*.db
 *.log
 .pytest_cache/
 .agents/
 .claude/
+test-results/
+
+# Env and secrets
+.env
+.env.local
+.env*.local
+*.env
+
+# Local database
+dev.db
+dev.db-journal
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Key Vault local fallback
+data/
+data/app-secrets.json
+
+# OS artifacts
+.DS_Store

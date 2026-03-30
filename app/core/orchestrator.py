@@ -42,10 +42,15 @@ class WorkflowOrchestrator:
         self._approval = ApprovalService(storage, event_log)
         self._checkpoint = CheckpointManager(storage)
         self._on_message_cb: Callable[[str, str, str], None] | None = None
+        self._on_approval_required_cb: Callable[[str, str, str], None] | None = None
 
     def on_message(self, callback: Callable[[str, str, str], None]) -> None:
         """Register a callback(workflow_id, agent, content) for new messages."""
         self._on_message_cb = callback
+
+    def on_approval_required(self, callback: Callable[[str, str, str], None]) -> None:
+        """Register a callback(workflow_id, gate_type, reason) for human approval gates."""
+        self._on_approval_required_cb = callback
 
     # ── Helpers ────────────────────────────────────────────────────────
 
@@ -557,7 +562,7 @@ class WorkflowOrchestrator:
         qa_test_callback: Callable[[str, TaskNode, str], tuple[bool, str]],
         max_fix_attempts: int,
     ) -> bool:
-        """Run a single task through dev→QA loop, returning True if passed."""
+        """Run a single task through dev->QA loop, returning True if passed."""
         task_id = task.id
         attempt = 0
         log.info(f"[{workflow_id[:8]}] Dev/QA loop for task '{task.title}' (max_fix={max_fix_attempts})")
@@ -609,6 +614,49 @@ class WorkflowOrchestrator:
                 self._pm.update_task_status(task_id, TaskStatus.PASSED)
                 self._pm.close_lane(workflow_id)
                 return True
+
+            # Check if QA needs human intervention (infra/config issue)
+            needs_human = "HUMAN ACTION REQUIRED" in qa_feedback.upper()
+            if needs_human:
+                self._emit_message(
+                    workflow_id, AgentRole.QA,
+                    f"**QA NEEDS HUMAN HELP**: Task '{task.title}'\n\n{qa_feedback[:2000]}",
+                    task_id=task_id, result="human_required",
+                )
+                self._pm.close_lane(workflow_id)
+                self._storage.set_workflow_context(
+                    workflow_id, "qa_escalation_detail", qa_feedback[:5000]
+                )
+                gate = self._approval.request_approval(workflow_id, "qa_human_escalation")
+                log.info(
+                    f"[{workflow_id[:8]}] QA escalated to human for task '{task.title}' "
+                    f"(gate={gate.id[:8]})"
+                )
+                if self._on_approval_required_cb:
+                    try:
+                        self._on_approval_required_cb(
+                            workflow_id, "qa_human_escalation",
+                            f"QA needs human help with task: {task.title}",
+                        )
+                    except Exception:
+                        pass
+                from app.core.models import ApprovalStatus
+                import time
+                while True:
+                    refreshed = self._approval.get_pending_approval(workflow_id)
+                    if refreshed is None or refreshed.id != gate.id:
+                        resolved = self._approval._find_approval(gate.id)
+                        if resolved.status == ApprovalStatus.APPROVED:
+                            log.info(f"[{workflow_id[:8]}] Human resolved QA escalation — retrying task")
+                            self._pm.update_task_status(task_id, TaskStatus.IN_PROGRESS)
+                            break
+                        else:
+                            log.info(f"[{workflow_id[:8]}] Human rejected QA escalation — blocking task")
+                            self._pm.update_task_status(task_id, TaskStatus.IN_PROGRESS)
+                            self._pm.update_task_status(task_id, TaskStatus.BLOCKED)
+                            return False
+                    time.sleep(2)
+                continue
 
             self._emit_message(
                 workflow_id, AgentRole.QA,
@@ -765,6 +813,58 @@ class WorkflowOrchestrator:
             }
             for e in events
         ]
+
+    def get_approval_context(self, workflow_id: str, gate_type: str) -> dict:
+        """Return full artifact content and related files for a human approval gate.
+
+        Gate types map to which artifacts the human needs to review:
+          - spec_approval: spec.md + discovery context
+          - plan_approval: plan.md + spec.md
+          - tasks_approval: tasks.md + plan.md + spec.md
+          - qa_human_escalation: all artifacts + QA report
+        """
+        artifacts: dict[str, str | None] = {}
+        related: list[dict[str, str]] = []
+
+        spec = self._artifacts.read_artifact(workflow_id, ArtifactType.SPEC)
+        plan = self._artifacts.read_artifact(workflow_id, ArtifactType.PLAN)
+        tasks = self._artifacts.read_artifact(workflow_id, ArtifactType.TASKS)
+
+        discovery = self._storage.get_workflow_context(workflow_id, "discovery_output")
+
+        if gate_type == "spec_approval":
+            artifacts["spec"] = spec
+            if discovery:
+                related.append({"name": "discovery-context", "content": discovery[:50000]})
+
+        elif gate_type == "plan_approval":
+            artifacts["plan"] = plan
+            if spec:
+                related.append({"name": "spec.md", "content": spec[:50000]})
+            if discovery:
+                related.append({"name": "discovery-context", "content": discovery[:50000]})
+
+        elif gate_type == "tasks_approval":
+            artifacts["tasks"] = tasks
+            if plan:
+                related.append({"name": "plan.md", "content": plan[:50000]})
+            if spec:
+                related.append({"name": "spec.md", "content": spec[:50000]})
+
+        elif gate_type == "qa_human_escalation":
+            artifacts["spec"] = spec
+            artifacts["plan"] = plan
+            artifacts["tasks"] = tasks
+            qa_context = self._storage.get_workflow_context(workflow_id, "qa_escalation_detail")
+            if qa_context:
+                related.append({"name": "qa-escalation", "content": qa_context[:50000]})
+
+        else:
+            artifacts["spec"] = spec
+            artifacts["plan"] = plan
+            artifacts["tasks"] = tasks
+
+        return {"artifacts": artifacts, "related_files": related}
 
     def get_workflow_overview(self, workflow_id: str) -> dict:
         """Return current stage, active lane, pending approval, phase/task counts."""
