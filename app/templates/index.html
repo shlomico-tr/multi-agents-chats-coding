@@ -146,6 +146,7 @@
             letter-spacing: 0.03em;
         }
 
+        .stage-badge.devops { background: rgba(96,125,139,0.15); color: #607D8B; }
         .stage-badge.spec { background: rgba(76,175,80,0.15); color: var(--product); }
         .stage-badge.plan { background: rgba(33,150,243,0.15); color: var(--architect); }
         .stage-badge.tasks { background: rgba(255,152,0,0.15); color: var(--pm); }
@@ -669,7 +670,8 @@
     <div class="modal-overlay" id="createModal">
         <div class="modal">
             <h3>New Workflow</h3>
-            <input type="text" id="wfTitle" placeholder="Project title (e.g. Hello World App)">
+            <input type="text" id="wfTitle" placeholder="Project title (e.g. Countries API Service)">
+            <input type="text" id="wfDir" placeholder="Project directory (e.g. /Users/me/repos/my-service)">
             <textarea id="wfDesc" placeholder="Describe what you want to build..."></textarea>
             <div class="modal-actions">
                 <button class="btn" onclick="hideCreateModal()">Cancel</button>
@@ -696,13 +698,14 @@
         let pollInterval = null;
 
         const AGENT_COLORS = {
-            product: '#4CAF50', architect: '#2196F3', pm: '#FF9800',
+            devops: '#607D8B', product: '#4CAF50', architect: '#2196F3', pm: '#FF9800',
             dev: '#9C27B0', qa: '#F44336'
         };
         const AGENT_LABELS = {
-            product: 'P', architect: 'A', pm: 'PM', dev: 'D', qa: 'Q'
+            devops: 'DO', product: 'P', architect: 'A', pm: 'PM', dev: 'D', qa: 'Q'
         };
         const STAGE_CLASSES = {
+            discovery_in_progress: 'plan',
             spec_in_progress: 'spec', spec_under_review: 'spec',
             plan_in_progress: 'plan', plan_under_review: 'plan',
             tasks_generated: 'tasks', tasks_under_review: 'tasks',
@@ -710,6 +713,7 @@
             finalization: 'qa', done: 'done', blocked: 'blocked', cancelled: 'blocked'
         };
         const PIPELINE_STAGES = [
+            'discovery_in_progress',
             'spec_in_progress', 'spec_under_review',
             'plan_in_progress', 'plan_under_review',
             'tasks_generated', 'tasks_under_review',
@@ -732,6 +736,23 @@
 
         let _thinkingAgent = null;
 
+        let _refreshPending = false;
+        let _refreshTimer = null;
+        const DEBOUNCE_MS = 2000;
+
+        function scheduleRefresh() {
+            if (!currentWorkflowId) return;
+            _refreshPending = true;
+            if (_refreshTimer) return;
+            _refreshTimer = setTimeout(() => {
+                _refreshTimer = null;
+                if (_refreshPending) {
+                    _refreshPending = false;
+                    refreshWorkflow(currentWorkflowId);
+                }
+            }, DEBOUNCE_MS);
+        }
+
         function connectWS() {
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -750,7 +771,7 @@
                 }
                 if (msg.type === 'workflow_update' || msg.type === 'new_message'
                     || msg.type === 'stage_changed' || msg.type === 'workflow_complete') {
-                    refreshWorkflow(currentWorkflowId);
+                    scheduleRefresh();
                 }
             };
             ws.onclose = () => setTimeout(connectWS, 2000);
@@ -1035,15 +1056,19 @@
 
         async function createWorkflow() {
             const title = document.getElementById('wfTitle').value.trim() || 'Untitled';
+            const directory = document.getElementById('wfDir').value.trim();
             const desc = document.getElementById('wfDesc').value.trim() || title;
+            const payload = {title, description: desc};
+            if (directory) payload.directory = directory;
             const res = await fetch('/api/workflow', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({title, description: desc}),
+                body: JSON.stringify(payload),
             });
             const data = await res.json();
             hideCreateModal();
             document.getElementById('wfTitle').value = '';
+            document.getElementById('wfDir').value = '';
             document.getElementById('wfDesc').value = '';
             await loadWorkflows();
             selectWorkflow(data.workflow_id);

@@ -22,6 +22,10 @@ from app.core.memory import MemoryManager
 from app.core.models import AgentRole, TaskNode, WorkflowStage
 from app.core.traffic_store import TrafficStore
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from app.core.storage import SQLiteStorage
+
 log = logging.getLogger("handlers")
 meridian_log = logging.getLogger("meridian.traffic")
 
@@ -64,12 +68,14 @@ class AgentHandlers:
         cli_runner: CLIRunner,
         memory: MemoryManager,
         traffic_store: TrafficStore | None = None,
+        storage: "SQLiteStorage | None" = None,
     ) -> None:
         self._config = config
         self._prompts = prompts
         self._cli = cli_runner
         self._memory = memory
         self._traffic = traffic_store or TrafficStore()
+        self._storage = storage
         self._on_thinking: Callable[[str | None, str | None, str | None], None] | None = None
 
     def set_on_thinking(self, cb: Callable[[str | None, str | None, str | None], None]) -> None:
@@ -80,6 +86,15 @@ class AgentHandlers:
         self._on_thinking = cb
 
     # ── Meridian HTTP helper (Anthropic SSE streaming) ──────────────
+
+    def _is_meridian_reachable(self) -> bool:
+        """Quick connectivity check to the Meridian LLM proxy."""
+        url = self._config.meridian_url.rstrip("/")
+        try:
+            resp = httpx.get(f"{url}/v1/models", timeout=3.0)
+            return resp.status_code < 500
+        except Exception:
+            return False
 
     def _call_meridian(
         self,
@@ -236,6 +251,58 @@ class AgentHandlers:
 
     # ── CLI helper ───────────────────────────────────────────────────
 
+    def _get_clone_path(self, workflow_id: str | None) -> str | None:
+        """Retrieve the clone_path from workflow context if available."""
+        if self._storage and workflow_id:
+            return self._storage.get_workflow_context(workflow_id, "clone_path") or None
+        return None
+
+    @staticmethod
+    def _ensure_mcp_config(directory: str) -> None:
+        """Register MCP servers for the target directory in ~/.claude.json."""
+        import json
+        from pathlib import Path
+
+        claude_json = Path.home() / ".claude.json"
+        mcp_servers = {
+            "user-port-eu": {
+                "type": "http",
+                "url": "https://mcp.port.io/v1",
+            },
+            "user-api-discovery": {
+                "type": "http",
+                "url": "http://int-etoro-services-mcp.dev.local/",
+            },
+            "user-infra-nugets": {
+                "type": "http",
+                "url": "http://int-etoro-infrastructure-nugets-mcp.dev.local/",
+            },
+        }
+        mcp_perms = [
+            "mcp__user-port-eu__*",
+            "mcp__user-api-discovery__*",
+            "mcp__user-infra-nugets__*",
+        ]
+
+        data: dict = {}
+        if claude_json.exists():
+            try:
+                data = json.loads(claude_json.read_text())
+            except (json.JSONDecodeError, OSError):
+                pass
+
+        projects = data.setdefault("projects", {})
+        proj = projects.setdefault(directory, {})
+        proj.setdefault("mcpServers", {}).update(mcp_servers)
+        proj.setdefault("hasTrustDialogAccepted", True)
+
+        allowed = proj.setdefault("allowedTools", [])
+        for perm in mcp_perms:
+            if perm not in allowed:
+                allowed.append(perm)
+
+        claude_json.write_text(json.dumps(data, indent=2) + "\n")
+
     def _call_cli(
         self,
         prompt: str,
@@ -246,6 +313,7 @@ class AgentHandlers:
         workflow_id: str | None = None,
         agent: str | None = None,
         group_id: str | None = None,
+        cwd: str | None = None,
     ) -> tuple[bool, str]:
         """Run a Claude CLI command and return (success, output).
 
@@ -257,13 +325,20 @@ class AgentHandlers:
             workflow_id: For traffic recording.
             agent: For traffic recording.
             group_id: For linking to a 3-step chain.
+            cwd: If provided, run claude in this directory.
 
         Returns:
             (success, output) tuple.
         """
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, "executing")
+            except Exception:
+                pass
+
         tools_used = tools_override or self._cli.allowed_tools.get(role, [])
-        log.info(f"CLI call: role={role.value}, prompt_len={len(prompt)}, files={context_files}, tools={tools_used}")
-        result = self._cli.run_claude(prompt, role, context_files, tools_override=tools_override)
+        log.info(f"CLI call: role={role.value}, prompt_len={len(prompt)}, files={context_files}, tools={tools_used}, cwd={cwd}")
+        result = self._cli.run_claude(prompt, role, context_files, tools_override=tools_override, cwd=cwd)
         success = result["exit_code"] == 0
         output = result["stdout"] or result["stderr"] or "(no output)"
         log.info(f"CLI result: exit={result['exit_code']}, duration={result['duration_ms']}ms, output_len={len(output)}")
@@ -328,25 +403,29 @@ class AgentHandlers:
         output_format: str = "markdown",
         context_files: list[str] | None = None,
         is_review: bool = False,
+        cwd: str | None = None,
     ) -> str:
-        """Execute the 3-step Meridian → Claude Code → Meridian flow.
+        """Execute the 3-step Meridian->Claude Code->Meridian flow, with CLI-only fallback.
 
-        Step 1: Meridian generates a focused prompt for Claude Code.
-        Step 2: Claude Code executes with tool access.
-        Step 3: Meridian summarizes Claude Code's output.
-
-        Args:
-            system_prompt: Original agent system prompt (used for context and summarization).
-            messages: Original message list (used as context for prompt generation).
-            role: Agent role (determines CLI tool access).
-            workflow_id: Workflow ID for tracing.
-            agent: Agent name for tracing.
-            output_format: "markdown", "review", or "json".
-            context_files: Optional files to pass to Claude Code.
-            is_review: If True, use read-only tools for Claude Code.
+        When Meridian is reachable:
+            Step 1: Meridian generates a focused prompt for Claude Code.
+            Step 2: Claude Code executes with tool access.
+            Step 3: Meridian summarizes Claude Code's output.
+        When Meridian is unreachable:
+            Runs Claude CLI directly with the full context as a single call.
         """
         group_id = str(_uuid.uuid4())
         tools_override = REVIEW_TOOLS if is_review else None
+        meridian_up = self._is_meridian_reachable()
+
+        if not meridian_up:
+            log.warning(f"[{agent}] Meridian unreachable — falling back to CLI-only mode")
+            return self._call_cli_only_fallback(
+                system_prompt, messages, role,
+                workflow_id=workflow_id, agent=agent,
+                output_format=output_format, context_files=context_files,
+                tools_override=tools_override, group_id=group_id, cwd=cwd,
+            )
 
         # ── Step 1: Meridian generates a prompt for Claude Code ──
         if self._on_thinking:
@@ -369,13 +448,22 @@ class AgentHandlers:
             ),
         }]
 
-        claude_code_prompt = self._call_meridian(
-            self._PROMPT_GEN_SYSTEM,
-            prompt_gen_messages,
-            workflow_id=workflow_id,
-            agent=f"{agent}:prompt-gen",
-            group_id=group_id,
-        )
+        try:
+            claude_code_prompt = self._call_meridian(
+                self._PROMPT_GEN_SYSTEM,
+                prompt_gen_messages,
+                workflow_id=workflow_id,
+                agent=f"{agent}:prompt-gen",
+                group_id=group_id,
+            )
+        except Exception as e:
+            log.warning(f"[{agent}] Meridian step-1 failed ({e}), falling back to CLI-only")
+            return self._call_cli_only_fallback(
+                system_prompt, messages, role,
+                workflow_id=workflow_id, agent=agent,
+                output_format=output_format, context_files=context_files,
+                tools_override=tools_override, group_id=group_id, cwd=cwd,
+            )
         log.info(f"[{agent}] Prompt generated for Claude Code: {len(claude_code_prompt)} chars")
 
         # ── Step 2: Claude Code executes ──
@@ -393,6 +481,7 @@ class AgentHandlers:
             workflow_id=workflow_id,
             agent=f"{agent}:cli-exec",
             group_id=group_id,
+            cwd=cwd,
         )
         log.info(f"[{agent}] Claude Code output: {len(claude_output)} chars, success={_success}")
 
@@ -415,15 +504,152 @@ class AgentHandlers:
             ),
         }]
 
-        summary = self._call_meridian(
-            summary_system,
-            summary_messages,
-            workflow_id=workflow_id,
-            agent=f"{agent}:summary",
-            group_id=group_id,
+        try:
+            summary = self._call_meridian(
+                summary_system,
+                summary_messages,
+                workflow_id=workflow_id,
+                agent=f"{agent}:summary",
+                group_id=group_id,
+            )
+            log.info(f"[{agent}] Summary: {len(summary)} chars")
+            return summary
+        except Exception as e:
+            log.warning(f"[{agent}] Meridian step-3 failed ({e}), returning raw CLI output")
+            return claude_output
+
+    def _call_cli_only_fallback(
+        self,
+        system_prompt: str,
+        messages: list[dict],
+        role: AgentRole,
+        *,
+        workflow_id: str | None = None,
+        agent: str | None = None,
+        output_format: str = "markdown",
+        context_files: list[str] | None = None,
+        tools_override: list[str] | None = None,
+        group_id: str | None = None,
+        cwd: str | None = None,
+    ) -> str:
+        """Fallback: run Claude CLI directly with the full context (no Meridian)."""
+        if self._on_thinking:
+            try:
+                self._on_thinking(workflow_id, agent, "executing")
+            except Exception:
+                pass
+
+        format_note = self._FORMAT_INSTRUCTIONS.get(output_format, "")
+        conversation = "\n\n".join(
+            f"[{m['role'].upper()}]: {m['content']}" for m in messages
         )
-        log.info(f"[{agent}] Summary: {len(summary)} chars")
-        return summary
+        prompt = (
+            f"{system_prompt}\n\n"
+            f"## Conversation\n\n{conversation}\n\n"
+            f"## Output Instructions\n\n{format_note}"
+        )
+
+        _success, output = self._call_cli(
+            prompt, role, context_files,
+            tools_override=tools_override,
+            workflow_id=workflow_id,
+            agent=f"{agent}:cli-fallback",
+            group_id=group_id,
+            cwd=cwd,
+        )
+        log.info(f"[{agent}] CLI-only fallback output: {len(output)} chars, success={_success}")
+        return output
+
+    # ── DevOps: Scaffold (Claude CLI) ──────────────────────────────
+
+    def make_scaffold_handler(
+        self, workflow_id: str
+    ) -> Callable[[str, str], str]:
+        """Create callback for AKS scaffold via Claude CLI.
+
+        Returns:
+            Callback matching (workflow_id, description) -> scaffold output (JSON with clonePath etc.).
+        """
+
+        def callback(wf_id: str, description: str) -> str:
+            skill = self._prompts._get_skill("devops-scaffold")
+            prompt = (
+                f"{skill}\n\n"
+                f"## Project Description\n\n{description}\n\n"
+                f"Execute the scaffold stage now. Parse the service parameters from the "
+                f"description above and run the scaffold-aks-service skill as instructed. "
+                f"Return a JSON object with repoName, clonePath, pascalName, dllName, team, "
+                f"and featureDescription."
+            )
+            _success, output = self._call_cli(
+                prompt, AgentRole.DEVOPS, None,
+                workflow_id=wf_id, agent="devops:scaffold",
+            )
+            return output
+
+        return callback
+
+    # ── DevOps: SDD Setup (Claude CLI) ───────────────────────────────
+
+    def make_sdd_setup_handler(
+        self, workflow_id: str
+    ) -> Callable[[str, str], str]:
+        """Create callback for SDD template overlay via Claude CLI.
+
+        Returns:
+            Callback matching (workflow_id, scaffold_output) -> sdd setup output.
+        """
+
+        def callback(wf_id: str, scaffold_output: str) -> str:
+            clone_path = self._get_clone_path(wf_id)
+            skill = self._prompts._get_skill("devops-sdd-setup")
+            prompt = (
+                f"{skill}\n\n"
+                f"## Scaffold Output\n\n{scaffold_output}\n\n"
+                f"Execute the SDD setup stage now. Use the clonePath, team, and pascalName "
+                f"from the scaffold output above. Overlay the SDD template, run team selection, "
+                f"rename the service, verify the build, and commit."
+            )
+            _success, output = self._call_cli(
+                prompt, AgentRole.DEVOPS, None,
+                workflow_id=wf_id, agent="devops:sdd-setup",
+                cwd=clone_path,
+            )
+            return output
+
+        return callback
+
+    # ── DevOps: API Discovery (Claude CLI) ───────────────────────────
+
+    def make_discovery_handler(
+        self, workflow_id: str
+    ) -> Callable[[str, str], str]:
+        """Create callback for API discovery via Claude CLI (Architect agent).
+
+        Returns:
+            Callback matching (workflow_id, context_so_far) -> discovery output.
+        """
+
+        def callback(wf_id: str, context_so_far: str) -> str:
+            clone_path = self._get_clone_path(wf_id)
+            if clone_path:
+                self._ensure_mcp_config(clone_path)
+            skill = self._prompts._get_skill("devops-discovery")
+            prompt = (
+                f"{skill}\n\n"
+                f"## Context from Previous Stages\n\n{context_so_far}\n\n"
+                f"Execute the API discovery stage now. Use the MCP tools available to you "
+                f"(port-eu, api-discovery) to research existing APIs and endpoints. "
+                f"Write discovery-context.md with the findings. Return the discovery findings."
+            )
+            _success, output = self._call_cli(
+                prompt, AgentRole.ARCHITECT, None,
+                workflow_id=wf_id, agent="architect:discovery",
+                cwd=clone_path,
+            )
+            return output
+
+        return callback
 
     # ── Spec generation (Product) ────────────────────────────────────
 
@@ -432,11 +658,47 @@ class AgentHandlers:
     ) -> Callable[[str, str], str]:
         """Create callback for run_spec_generation.
 
+        When clone_path exists (SDD project), runs speckit.specify + speckit.clarify
+        via Claude CLI directly in the project directory.
+        Otherwise falls back to the standard Meridian 3-step flow.
+
         Returns:
             Callback matching (workflow_id, description) -> spec_content.
         """
 
         def callback(wf_id: str, description: str) -> str:
+            clone_path = self._get_clone_path(wf_id)
+
+            if clone_path:
+                # SDD mode: run speckit.specify then speckit.clarify in the project dir
+                discovery_note = ""
+                if self._storage:
+                    disc = self._storage.get_workflow_context(wf_id, "discovery_output") or ""
+                    if disc:
+                        discovery_note = " Also read discovery-context.md for context on existing APIs this service should integrate with."
+
+                specify_prompt = (
+                    f"Read and follow the instructions in .claude/commands/speckit.specify.md. "
+                    f"The feature description is: {description}{discovery_note}"
+                )
+                _ok1, specify_out = self._call_cli(
+                    specify_prompt, AgentRole.PRODUCT, None,
+                    workflow_id=wf_id, agent="product:speckit-specify",
+                    cwd=clone_path,
+                )
+                log.info(f"[product] speckit.specify done: {len(specify_out)} chars, success={_ok1}")
+
+                clarify_prompt = "Read and follow the instructions in .claude/commands/speckit.clarify.md"
+                _ok2, clarify_out = self._call_cli(
+                    clarify_prompt, AgentRole.PRODUCT, None,
+                    workflow_id=wf_id, agent="product:speckit-clarify",
+                    cwd=clone_path,
+                )
+                log.info(f"[product] speckit.clarify done: {len(clarify_out)} chars, success={_ok2}")
+
+                return f"## speckit.specify output\n\n{specify_out}\n\n## speckit.clarify output\n\n{clarify_out}"
+
+            # Fallback: standard Meridian 3-step flow
             system = self._prompts.build_system_prompt(
                 AgentRole.PRODUCT, "product-spec-generation"
             )
@@ -495,10 +757,12 @@ class AgentHandlers:
                 ]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.ARCHITECT,
                 workflow_id=workflow_id, agent="architect",
                 output_format="review", is_review=True,
+                cwd=clone_path,
             )
 
         return callback
@@ -519,10 +783,12 @@ class AgentHandlers:
                 AgentRole.PRODUCT, "product-defend-spec"
             )
             messages = self._history_to_messages(history, AgentRole.PRODUCT)
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.PRODUCT,
                 workflow_id=workflow_id, agent="product",
                 output_format="markdown", is_review=True,
+                cwd=clone_path,
             )
 
         return callback
@@ -534,11 +800,26 @@ class AgentHandlers:
     ) -> Callable[[str, str], str]:
         """Create callback for run_plan_generation.
 
+        When clone_path exists (SDD project), runs speckit.plan via Claude CLI.
+        Otherwise falls back to the standard Meridian 3-step flow.
+
         Returns:
             Callback matching (workflow_id, spec_content) -> plan_content.
         """
 
         def callback(wf_id: str, spec_content: str) -> str:
+            clone_path = self._get_clone_path(wf_id)
+
+            if clone_path:
+                plan_prompt = "Read and follow the instructions in .claude/commands/speckit.plan.md"
+                _ok, plan_out = self._call_cli(
+                    plan_prompt, AgentRole.ARCHITECT, None,
+                    workflow_id=wf_id, agent="architect:speckit-plan",
+                    cwd=clone_path,
+                )
+                log.info(f"[architect] speckit.plan done: {len(plan_out)} chars, success={_ok}")
+                return plan_out
+
             system = self._prompts.build_system_prompt(
                 AgentRole.ARCHITECT, "architect-plan-generation"
             )
@@ -596,10 +877,12 @@ class AgentHandlers:
                 ]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.DEV,
                 workflow_id=workflow_id, agent="dev",
                 output_format="review", is_review=True,
+                cwd=clone_path,
             )
 
         return callback
@@ -620,10 +903,12 @@ class AgentHandlers:
                 AgentRole.ARCHITECT, "architect-defend-plan"
             )
             messages = self._history_to_messages(history, AgentRole.ARCHITECT)
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.ARCHITECT,
                 workflow_id=workflow_id, agent="architect",
                 output_format="markdown", is_review=True,
+                cwd=clone_path,
             )
 
         return callback
@@ -635,11 +920,67 @@ class AgentHandlers:
     ) -> Callable[[str, str], str]:
         """Create callback for run_task_generation.
 
+        When clone_path exists (SDD project), runs speckit.tasks + speckit.analyze
+        via Claude CLI, then converts the tasks.md into the JSON format the engine expects.
+        Otherwise falls back to the standard Meridian 3-step flow.
+
         Returns:
             Callback matching (workflow_id, plan_content) -> JSON task string.
         """
 
         def callback(wf_id: str, plan_content: str) -> str:
+            clone_path = self._get_clone_path(wf_id)
+
+            if clone_path:
+                # SDD mode: run speckit.tasks then speckit.analyze
+                tasks_prompt = "Read and follow the instructions in .claude/commands/speckit.tasks.md"
+                _ok1, tasks_out = self._call_cli(
+                    tasks_prompt, AgentRole.PM, None,
+                    workflow_id=wf_id, agent="pm:speckit-tasks",
+                    cwd=clone_path,
+                )
+                log.info(f"[pm] speckit.tasks done: {len(tasks_out)} chars, success={_ok1}")
+
+                analyze_prompt = "Read and follow the instructions in .claude/commands/speckit.analyze.md"
+                _ok2, analyze_out = self._call_cli(
+                    analyze_prompt, AgentRole.PM, None,
+                    workflow_id=wf_id, agent="pm:speckit-analyze",
+                    cwd=clone_path,
+                )
+                log.info(f"[pm] speckit.analyze done: {len(analyze_out)} chars, success={_ok2}")
+
+                # Convert speckit tasks.md to JSON — ONE dev task per phase.
+                # The orchestrator processes phases sequentially (dev -> QA per task),
+                # so one task per phase means: implement Phase N -> QA Phase N -> next.
+                convert_prompt = (
+                    "Read the tasks.md file in specs/*/tasks.md. "
+                    "Convert it into a JSON array where EACH speckit phase becomes ONE element "
+                    "with exactly ONE task for the dev agent.\n\n"
+                    "Rules:\n"
+                    "- Each phase element must have: \"phase\" (string like \"Phase 1: Title\"), "
+                    "\"phase_order\" (int starting at 1), and \"tasks\" (array with ONE object).\n"
+                    "- The single task per phase must have:\n"
+                    "  - \"title\": \"Implement Phase N: <phase title>\"\n"
+                    "  - \"description\": Combine ALL individual tasks from that phase into one description. "
+                    "List every task that needs to be done in this phase.\n"
+                    "  - \"assigned_to\": \"dev\"\n"
+                    "- Do NOT split a phase into multiple tasks. Each phase = exactly 1 task.\n"
+                    "- Include ALL phases from tasks.md.\n\n"
+                    "Example output:\n"
+                    "[{\"phase\": \"Phase 1: Foundation\", \"phase_order\": 1, \"tasks\": "
+                    "[{\"title\": \"Implement Phase 1: Foundation\", \"description\": "
+                    "\"Set up project structure, add models, configure DI...\", \"assigned_to\": \"dev\"}]}]\n\n"
+                    "Output ONLY the raw JSON array — no preamble, no markdown fences."
+                )
+                _ok3, json_out = self._call_cli(
+                    convert_prompt, AgentRole.PM, None,
+                    workflow_id=wf_id, agent="pm:tasks-to-json",
+                    cwd=clone_path,
+                )
+                log.info(f"[pm] tasks-to-json done: {len(json_out)} chars, success={_ok3}")
+                return json_out
+
+            # Fallback: standard Meridian 3-step flow
             system = self._prompts.build_system_prompt(
                 AgentRole.PM, "pm-task-generation"
             )
@@ -701,10 +1042,12 @@ class AgentHandlers:
                     ]
                 else:
                     messages[-1]["content"] += _REVIEW_REMINDER
+                clone_path = self._get_clone_path(workflow_id)
                 return self._call_via_claude_code(
                     system, messages, role,
                     workflow_id=workflow_id, agent=role.value,
                     output_format="review", is_review=True,
+                    cwd=clone_path,
                 )
 
             return callback
@@ -722,6 +1065,10 @@ class AgentHandlers:
     ) -> Callable[[str, TaskNode, str], tuple[bool, str]]:
         """Create callback for dev implementation via Claude CLI.
 
+        When clone_path exists (SDD project), runs speckit.implement for the
+        task's phase, then verifies the build. Claude Code runs in the project dir.
+        Otherwise falls back to the standard dev-implement-task skill.
+
         Returns:
             Callback matching (workflow_id, task, artifacts_dir) -> (success, output).
         """
@@ -729,6 +1076,57 @@ class AgentHandlers:
         def callback(
             wf_id: str, task: TaskNode, artifacts_dir: str
         ) -> tuple[bool, str]:
+            clone_path = self._get_clone_path(wf_id)
+
+            if clone_path:
+                # SDD mode: resolve phase number then run speckit.implement
+                phase_num = 1
+                if self._storage:
+                    phase = self._storage.get_phase(task.phase_id)
+                    if phase:
+                        phase_num = phase.phase_order
+
+                is_retry = task.fix_attempts > 0
+
+                if is_retry:
+                    # Fix attempt: QA report was written to specs/qa-phase-N-report.md
+                    implement_prompt = (
+                        f"The QA agent found issues with your Phase {phase_num} implementation.\n\n"
+                        f"1. Read the QA report at specs/qa-phase-{phase_num}-report.md\n"
+                        f"2. Fix ALL issues the QA agent reported.\n"
+                        f"3. Run `dotnet build` to verify the build passes.\n"
+                        f"4. Run `dotnet test` to verify all tests pass.\n"
+                        f"5. If the QA report mentions failing HTTP endpoint tests, "
+                        f"make sure the endpoints return correct responses.\n\n"
+                        f"This is fix attempt {task.fix_attempts + 1}. "
+                        f"Focus on the specific failures — do NOT re-implement the whole phase."
+                    )
+                    agent_label = f"dev:fix-phase-{phase_num}-attempt-{task.fix_attempts + 1}"
+                else:
+                    implement_prompt = (
+                        f"Read and follow the instructions in .claude/commands/speckit.implement.md. "
+                        f"Implement ONLY Phase {phase_num}.\n\n"
+                        f"Phase details from task breakdown:\n"
+                        f"**Title**: {task.title}\n"
+                        f"**Description**: {task.description}\n\n"
+                        f"IMPORTANT:\n"
+                        f"- Implement ONLY the tasks listed for Phase {phase_num}.\n"
+                        f"- Do NOT implement tasks from other phases.\n"
+                        f"- After implementation, run `dotnet build` to verify the build passes.\n"
+                        f"- Then run `dotnet test` to verify all tests pass.\n"
+                        f"- If build or tests fail, fix the issues before finishing."
+                    )
+                    agent_label = f"dev:speckit-implement-phase-{phase_num}"
+
+                success, output = self._call_cli(
+                    implement_prompt, AgentRole.DEV, None,
+                    workflow_id=wf_id, agent=agent_label,
+                    cwd=clone_path,
+                )
+                log.info(f"[dev] Phase {phase_num} {'fix' if is_retry else 'implement'} done: {len(output)} chars, success={success}")
+                return success, output
+
+            # Fallback: standard dev-implement-task
             skill = self._prompts._get_skill("dev-implement-task")
             spec_content = self._get_artifact_content(wf_id, "spec")
             plan_content = self._get_artifact_content(wf_id, "plan")
@@ -763,6 +1161,11 @@ class AgentHandlers:
     ) -> Callable[[str, TaskNode, str], tuple[bool, str]]:
         """Create callback for QA testing via Claude CLI.
 
+        When clone_path exists (SDD project), runs the service locally and
+        makes real HTTP calls to test endpoints. Claude Code runs in the
+        project directory.
+        Otherwise falls back to standard QA testing.
+
         Returns:
             Callback matching (workflow_id, task, dev_output) -> (passed, feedback).
         """
@@ -770,8 +1173,54 @@ class AgentHandlers:
         def callback(
             wf_id: str, task: TaskNode, dev_output: str
         ) -> tuple[bool, str]:
-            skill = self._prompts._get_skill("qa-test-task")
+            clone_path = self._get_clone_path(wf_id)
 
+            if clone_path:
+                # SDD mode: resolve phase info, run service locally, make real HTTP calls
+                phase_num = 1
+                phase_title = task.title
+                if self._storage:
+                    phase = self._storage.get_phase(task.phase_id)
+                    if phase:
+                        phase_num = phase.phase_order
+                        phase_title = phase.phase_title
+
+                prompt = (
+                    f"You are the QA agent testing Phase {phase_num} ({phase_title}) "
+                    f"of a .NET service.\n\n"
+                    f"## Phase Under Test\n\n"
+                    f"**Phase**: {phase_num} — {phase_title}\n"
+                    f"**Tasks implemented**: {task.description}\n\n"
+                    f"## Dev Implementation Output\n\n{dev_output[:3000]}\n\n"
+                    f"## QA Instructions\n\n"
+                    f"1. Run `dotnet build` — the project MUST compile.\n"
+                    f"2. Run `dotnet test` — ALL unit and component tests MUST pass.\n"
+                    f"3. Read specs/*/spec.md and specs/*/plan.md to understand what "
+                    f"Phase {phase_num} should deliver.\n"
+                    f"4. Start the service locally:\n"
+                    f"   Find the .Api project and run it with `dotnet run`.\n"
+                    f"   Wait for it to listen, then test with real HTTP calls.\n"
+                    f"5. Test health: GET /api/healthcheck, GET /api/liveness\n"
+                    f"6. Test every endpoint that Phase {phase_num} adds or modifies:\n"
+                    f"   - Happy-path requests with valid data\n"
+                    f"   - Invalid input (missing required fields, wrong types)\n"
+                    f"   - Edge cases (empty strings, boundary values)\n"
+                    f"7. Verify Swagger at /swagger/v1/swagger.json includes new endpoints.\n"
+                    f"8. Stop the service when done.\n\n"
+                    f"Write results to specs/qa-phase-{phase_num}-report.md.\n"
+                    f"Start the file with a single word: PASS or FAIL.\n"
+                    f"Every test MUST use actual curl commands — do NOT assume anything passes."
+                )
+                success, output = self._call_cli(
+                    prompt, AgentRole.QA, None,
+                    workflow_id=wf_id, agent=f"qa:phase-{phase_num}-test",
+                    cwd=clone_path,
+                )
+                passed = "FAIL" not in output.upper()[:50] and success
+                return passed, output
+
+            # Fallback: standard QA
+            skill = self._prompts._get_skill("qa-test-task")
             prompt = (
                 f"{skill}\n\n"
                 f"## Task Under Test\n\n"
@@ -779,7 +1228,6 @@ class AgentHandlers:
                 f"**Description**: {task.description}\n\n"
                 f"## Dev Implementation Output\n\n{dev_output}"
             )
-
             success, output = self._call_cli(
                 prompt, AgentRole.QA,
                 workflow_id=wf_id, agent="qa",
@@ -803,6 +1251,7 @@ class AgentHandlers:
         def callback(
             wf_id: str, task: TaskNode, qa_feedback: str
         ) -> tuple[bool, str]:
+            clone_path = self._get_clone_path(wf_id)
             skill = self._prompts._get_skill("dev-fix-bug")
 
             prompt = (
@@ -810,12 +1259,14 @@ class AgentHandlers:
                 f"## Task\n\n"
                 f"**Title**: {task.title}\n"
                 f"**Description**: {task.description}\n\n"
-                f"## QA Bug Report\n\n{qa_feedback}"
+                f"## QA Bug Report\n\n{qa_feedback}\n\n"
+                f"Fix the issue, then verify with `dotnet build` and `dotnet test`."
             )
 
             return self._call_cli(
                 prompt, AgentRole.DEV,
-                workflow_id=wf_id, agent="dev",
+                workflow_id=wf_id, agent="dev:fix",
+                cwd=clone_path,
             )
 
         return callback
@@ -847,10 +1298,12 @@ class AgentHandlers:
                     f"Respond with PASS or FAIL as the first word, followed by your assessment."
                 ),
             }]
+            clone_path = self._get_clone_path(wf_id)
             response = self._call_via_claude_code(
                 system, messages, AgentRole.QA,
                 workflow_id=wf_id, agent="qa",
                 output_format="review", is_review=True,
+                cwd=clone_path,
             )
             return "FAIL" not in response.upper()[:20]
 
@@ -881,10 +1334,12 @@ class AgentHandlers:
                 }]
             else:
                 messages[-1]["content"] += _REVIEW_REMINDER
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.PRODUCT,
                 workflow_id=workflow_id, agent="product",
                 output_format="review", is_review=True,
+                cwd=clone_path,
             )
 
         return callback
@@ -902,10 +1357,12 @@ class AgentHandlers:
             messages = self._history_to_messages(history, AgentRole.QA)
             if not messages:
                 messages = [{"role": "user", "content": "Provide your QA signoff assessment."}]
+            clone_path = self._get_clone_path(workflow_id)
             return self._call_via_claude_code(
                 system, messages, AgentRole.QA,
                 workflow_id=workflow_id, agent="qa",
                 output_format="review", is_review=True,
+                cwd=clone_path,
             )
 
         return callback

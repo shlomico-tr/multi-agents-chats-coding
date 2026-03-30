@@ -151,6 +151,13 @@ class SQLiteStorage:
                 created_at  TEXT NOT NULL,
                 promoted    INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS workflow_context (
+                workflow_id TEXT NOT NULL REFERENCES workflows(id),
+                key         TEXT NOT NULL,
+                value       TEXT NOT NULL,
+                PRIMARY KEY (workflow_id, key)
+            );
             """
         )
 
@@ -215,6 +222,43 @@ class SQLiteStorage:
         finally:
             conn.close()
 
+    # ── Workflow Context (key/value store per workflow) ─────────────
+
+    def set_workflow_context(self, workflow_id: str, key: str, value: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO workflow_context (workflow_id, key, value) "
+                    "VALUES (?, ?, ?)",
+                    (workflow_id, key, value),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def get_workflow_context(self, workflow_id: str, key: str) -> Optional[str]:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT value FROM workflow_context WHERE workflow_id = ? AND key = ?",
+                (workflow_id, key),
+            ).fetchone()
+            return row["value"] if row else None
+        finally:
+            conn.close()
+
+    def get_all_workflow_context(self, workflow_id: str) -> dict[str, str]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM workflow_context WHERE workflow_id = ?",
+                (workflow_id,),
+            ).fetchall()
+            return {r["key"]: r["value"] for r in rows}
+        finally:
+            conn.close()
+
     # ── Phases ────────────────────────────────────────────────────────
 
     def save_phase(self, phase: PhaseRun) -> None:
@@ -257,6 +301,26 @@ class SQLiteStorage:
                 )
                 for r in rows
             ]
+        finally:
+            conn.close()
+
+    def get_phase(self, phase_id: str) -> Optional[PhaseRun]:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM phases WHERE id = ?", (phase_id,)
+            ).fetchone()
+            if not row:
+                return None
+            return PhaseRun(
+                id=row["id"],
+                workflow_id=row["workflow_id"],
+                phase_title=row["phase_title"],
+                phase_order=row["phase_order"],
+                status=PhaseStatus(row["status"]),
+                started_at=_str_to_dt(row["started_at"]),
+                completed_at=_str_to_dt(row["completed_at"]),
+            )
         finally:
             conn.close()
 

@@ -49,7 +49,7 @@ memory_manager = MemoryManager(storage)
 prompts = AgentPrompts()
 cli_runner = CLIRunner()
 traffic_store = TrafficStore("workflow.db")
-handlers = AgentHandlers(AgentHandlerConfig(), prompts, cli_runner, memory_manager, traffic_store)
+handlers = AgentHandlers(AgentHandlerConfig(), prompts, cli_runner, memory_manager, traffic_store, storage=storage)
 
 
 def _on_agent_thinking(workflow_id: str | None, agent: str | None, step: str | None = None):
@@ -180,13 +180,20 @@ async def create_workflow(request: Request):
     body = await request.json()
     title = body.get("title", "Untitled")
     description = body.get("description", "")
-    log.info(f"Creating workflow: {title}")
+    directory = body.get("directory", "")
+    log.info(f"Creating workflow: {title} (directory={directory or 'none'})")
     wf = orchestrator.start_workflow(title, description)
+
+    if directory:
+        storage.set_workflow_context(wf.id, "clone_path", directory)
+        log.info(f"Stored clone_path={directory} for workflow {wf.id[:8]}")
+
     log.info(f"Workflow created: {wf.id} stage={wf.stage.value}")
     return {
         "workflow_id": wf.id,
         "title": wf.title,
         "stage": wf.stage.value,
+        "directory": directory or None,
     }
 
 
@@ -442,6 +449,15 @@ def _run_workflow_pipeline(workflow_id: str):
 
 def _run_pipeline_stages(workflow_id: str):
     """Drive the workflow through all SDLC stages with retry loops for reviews."""
+
+    # ─── Stage 0: Discovery ──────────────────────────────────
+    wf = storage.get_workflow(workflow_id)
+    if wf.stage == WorkflowStage.DISCOVERY_IN_PROGRESS:
+        update_status(workflow_id, "discovery_in_progress", "Architect discovering APIs and project context...")
+        orchestrator.run_discovery(
+            workflow_id,
+            handlers.make_discovery_handler(workflow_id),
+        )
 
     # ─── Stage 1+2: Spec Generation + Review (with retry) ──────
     for attempt in range(1, MAX_REVIEW_RETRIES + 2):

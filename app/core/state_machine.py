@@ -16,6 +16,7 @@ _UNIVERSAL_TARGETS = {WS.CANCELLED, WS.BLOCKED}
 
 # Explicit per-stage forward/backward transitions (excluding universal targets).
 _WORKFLOW_EXPLICIT: dict[WorkflowStage, set[WorkflowStage]] = {
+    WS.DISCOVERY_IN_PROGRESS: {WS.SPEC_IN_PROGRESS},
     WS.SPEC_IN_PROGRESS: {WS.SPEC_UNDER_REVIEW},
     WS.SPEC_UNDER_REVIEW: {WS.SPEC_IN_PROGRESS, WS.PLAN_IN_PROGRESS},
     WS.PLAN_IN_PROGRESS: {WS.PLAN_UNDER_REVIEW},
@@ -40,7 +41,7 @@ PS = PhaseStatus
 PHASE_TRANSITIONS: dict[PhaseStatus, set[PhaseStatus]] = {
     PS.PENDING: {PS.ACTIVE},
     PS.ACTIVE: {PS.COMPLETED, PS.FAILED},
-    PS.COMPLETED: set(),
+    PS.COMPLETED: {PS.ACTIVE},
     PS.FAILED: {PS.ACTIVE},
 }
 
@@ -49,7 +50,7 @@ TS = TaskStatus
 TASK_TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
     TS.PENDING: {TS.IN_PROGRESS},
     TS.IN_PROGRESS: {TS.READY_FOR_QA, TS.BLOCKED},
-    TS.READY_FOR_QA: {TS.PASSED, TS.QA_FAILED},
+    TS.READY_FOR_QA: {TS.PASSED, TS.QA_FAILED, TS.IN_PROGRESS},
     TS.QA_FAILED: {TS.IN_PROGRESS},
     TS.PASSED: set(),
     TS.BLOCKED: set(),

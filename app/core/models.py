@@ -21,6 +21,7 @@ def _now() -> datetime:
 
 
 class AgentRole(str, Enum):
+    DEVOPS = "devops"
     PRODUCT = "product"
     ARCHITECT = "architect"
     PM = "pm"
@@ -29,6 +30,9 @@ class AgentRole(str, Enum):
 
 
 class WorkflowStage(str, Enum):
+    SCAFFOLD_IN_PROGRESS = "scaffold_in_progress"
+    SDD_SETUP_IN_PROGRESS = "sdd_setup_in_progress"
+    DISCOVERY_IN_PROGRESS = "discovery_in_progress"
     SPEC_IN_PROGRESS = "spec_in_progress"
     SPEC_UNDER_REVIEW = "spec_under_review"
     PLAN_IN_PROGRESS = "plan_in_progress"
@@ -81,7 +85,7 @@ class WorkflowRun:
     title: str
     description: str
     id: str = field(default_factory=new_id)
-    stage: WorkflowStage = WorkflowStage.SPEC_IN_PROGRESS
+    stage: WorkflowStage = WorkflowStage.DISCOVERY_IN_PROGRESS
     created_at: datetime = field(default_factory=_now)
     updated_at: datetime = field(default_factory=_now)
 

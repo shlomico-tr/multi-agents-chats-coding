@@ -29,6 +29,29 @@ workflow:
 
 agents:
 
+  # ── DevOps ──────────────────────────────────────────────────────────────
+  devops:
+    id: devops
+    display_name: DevOps
+    avatar: "\U0001F680"  # 🚀  DevOps
+    color: "#607D8B"
+    description: >-
+      Scaffolds AKS infrastructure via Port self-service, overlays the SDD
+      template from etoro-sdd-template-api, and runs API discovery via Claude
+      Code CLI with the api-discovery MCP. Operates before any product
+      specification begins.
+    skills:
+      - devops-scaffold
+      - devops-sdd-setup
+      - devops-discovery
+    tools:
+      meridian: false
+      claude_cli: true
+    stages:
+      - scaffold_in_progress
+      - sdd_setup_in_progress
+      - discovery_in_progress
+
   # ── Product Owner ────────────────────────────────────────────────────────
   product:
     id: product
@@ -146,6 +169,23 @@ agents:
 
 phases:
 
+  devops_setup:
+    order: 0
+    display_name: DevOps Setup
+    description: >-
+      DevOps agent scaffolds AKS infrastructure, overlays SDD template with
+      team selection and service rename, then runs API discovery to gather
+      context for specification. All stages auto-advance with no review gates.
+    stages:
+      - scaffold_in_progress
+      - sdd_setup_in_progress
+      - discovery_in_progress
+    agents:
+      - devops
+    artifacts:
+      - discovery-context.md
+    approval_required: false
+
   specification:
     order: 1
     display_name: Specification
@@ -250,6 +290,27 @@ phases:
 # ============================================================================
 
 stage_transitions:
+
+  scaffold_in_progress:
+    agent: devops
+    skill: devops-scaffold
+    action: generate
+    next: sdd_setup_in_progress
+    description: DevOps agent scaffolds AKS service via Port self-service (dev environment only).
+
+  sdd_setup_in_progress:
+    agent: devops
+    skill: devops-sdd-setup
+    action: generate
+    next: discovery_in_progress
+    description: DevOps agent overlays SDD template, runs team selection and service rename.
+
+  discovery_in_progress:
+    agent: devops
+    skill: devops-discovery
+    action: generate
+    next: spec_in_progress
+    description: DevOps agent discovers relevant APIs via Claude Code CLI with api-discovery MCP.
 
   spec_in_progress:
     agent: product
@@ -459,6 +520,11 @@ tools:
       Claude Code CLI for tasks that require file system access, code
       generation, and test execution. Used by dev and qa agents.
     allowed_tools_by_role:
+      devops:
+        - Read
+        - Write
+        - Edit
+        - Bash
       dev:
         - Read
         - Write
@@ -534,7 +600,7 @@ logging:
 # ============================================================================
 
 defaults:
-  initial_stage: spec_in_progress
+  initial_stage: scaffold_in_progress
   terminal_stages:
     - done
     - blocked

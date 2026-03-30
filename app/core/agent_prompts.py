@@ -17,6 +17,7 @@ _SKILLS_DIR = _PROJECT_ROOT / ".cursor" / "skills"
 # ── Agent config file names ──────────────────────────────────────────────
 
 _AGENT_FILES: dict[AgentRole, str] = {
+    AgentRole.DEVOPS: "devops-agent.md",
     AgentRole.PRODUCT: "product-agent.md",
     AgentRole.ARCHITECT: "architect-agent.md",
     AgentRole.PM: "pm-agent.md",
@@ -27,6 +28,21 @@ _AGENT_FILES: dict[AgentRole, str] = {
 # ── Stage -> prompt mapping ──────────────────────────────────────────────
 
 STAGE_PROMPT_MAP: dict[WorkflowStage, dict] = {
+    WorkflowStage.SCAFFOLD_IN_PROGRESS: {
+        "agent": AgentRole.DEVOPS,
+        "skill": "devops-scaffold",
+        "action": "generate",
+    },
+    WorkflowStage.SDD_SETUP_IN_PROGRESS: {
+        "agent": AgentRole.DEVOPS,
+        "skill": "devops-sdd-setup",
+        "action": "generate",
+    },
+    WorkflowStage.DISCOVERY_IN_PROGRESS: {
+        "agent": AgentRole.ARCHITECT,
+        "skill": "devops-discovery",
+        "action": "generate",
+    },
     WorkflowStage.SPEC_IN_PROGRESS: {
         "agent": AgentRole.PRODUCT,
         "skill": "product-spec-generation",

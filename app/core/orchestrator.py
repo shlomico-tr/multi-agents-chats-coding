@@ -118,6 +118,92 @@ class WorkflowOrchestrator:
         log.info(f"Workflow started: id={wf.id[:8]} title={title} stage={wf.stage.value}")
         return wf
 
+    # ── DevOps stages ───────────────────────────────────────────────
+
+    def run_scaffold(
+        self,
+        workflow_id: str,
+        scaffold_callback: Callable[[str, str], str],
+    ) -> str:
+        """Run AKS scaffold via callback, store output in workflow context.
+
+        Args:
+            scaffold_callback: (workflow_id, description) -> scaffold output JSON
+        """
+        workflow = self._storage.get_workflow(workflow_id)
+        log.info(f"[{workflow_id[:8]}] Scaffold: opening lane for DEVOPS")
+        self._pm.open_lane(workflow_id, "scaffold", [AgentRole.DEVOPS])
+        scaffold_output = scaffold_callback(workflow_id, workflow.description)
+        log.info(f"[{workflow_id[:8]}] Scaffold output: {len(scaffold_output)} chars")
+        self._emit_message(workflow_id, AgentRole.DEVOPS, scaffold_output)
+        self._storage.set_workflow_context(workflow_id, "scaffold_output", scaffold_output)
+
+        # Extract and persist clonePath for downstream agents
+        try:
+            data = json.loads(scaffold_output)
+            if isinstance(data, dict) and data.get("clonePath"):
+                self._storage.set_workflow_context(workflow_id, "clone_path", data["clonePath"])
+                log.info(f"[{workflow_id[:8]}] Stored clone_path: {data['clonePath']}")
+        except (json.JSONDecodeError, TypeError):
+            # clonePath will be extracted from raw output by later stages if needed
+            clone_match = re.search(r'"clonePath"\s*:\s*"([^"]+)"', scaffold_output)
+            if clone_match:
+                self._storage.set_workflow_context(workflow_id, "clone_path", clone_match.group(1))
+                log.info(f"[{workflow_id[:8]}] Stored clone_path (regex): {clone_match.group(1)}")
+
+        self._pm.close_lane(workflow_id)
+        self._pm.advance_stage(workflow_id, WorkflowStage.SDD_SETUP_IN_PROGRESS)
+        log.info(f"[{workflow_id[:8]}] Scaffold complete -> SDD_SETUP_IN_PROGRESS")
+        return scaffold_output
+
+    def run_sdd_setup(
+        self,
+        workflow_id: str,
+        sdd_callback: Callable[[str, str], str],
+    ) -> str:
+        """Run SDD template overlay via callback.
+
+        Args:
+            sdd_callback: (workflow_id, scaffold_output) -> sdd setup output
+        """
+        scaffold_output = self._storage.get_workflow_context(workflow_id, "scaffold_output") or ""
+        log.info(f"[{workflow_id[:8]}] SDD Setup: opening lane for DEVOPS")
+        self._pm.open_lane(workflow_id, "sdd_setup", [AgentRole.DEVOPS])
+        sdd_output = sdd_callback(workflow_id, scaffold_output)
+        log.info(f"[{workflow_id[:8]}] SDD setup output: {len(sdd_output)} chars")
+        self._emit_message(workflow_id, AgentRole.DEVOPS, sdd_output)
+        self._storage.set_workflow_context(workflow_id, "sdd_output", sdd_output)
+        self._pm.close_lane(workflow_id)
+        self._pm.advance_stage(workflow_id, WorkflowStage.DISCOVERY_IN_PROGRESS)
+        log.info(f"[{workflow_id[:8]}] SDD Setup complete -> DISCOVERY_IN_PROGRESS")
+        return sdd_output
+
+    def run_discovery(
+        self,
+        workflow_id: str,
+        discovery_callback: Callable[[str, str], str],
+    ) -> str:
+        """Run API discovery via callback, store findings for spec generation.
+
+        Args:
+            discovery_callback: (workflow_id, context_so_far) -> discovery output
+        """
+        scaffold_output = self._storage.get_workflow_context(workflow_id, "scaffold_output") or ""
+        sdd_output = self._storage.get_workflow_context(workflow_id, "sdd_output") or ""
+        context = f"## Scaffold Output\n\n{scaffold_output}\n\n## SDD Output\n\n{sdd_output}"
+        log.info(f"[{workflow_id[:8]}] Discovery: opening lane for DEVOPS")
+        self._pm.open_lane(workflow_id, "discovery", [AgentRole.DEVOPS])
+        discovery_output = discovery_callback(workflow_id, context)
+        log.info(f"[{workflow_id[:8]}] Discovery output: {len(discovery_output)} chars")
+        self._emit_message(workflow_id, AgentRole.DEVOPS, discovery_output)
+        self._storage.set_workflow_context(workflow_id, "discovery_output", discovery_output)
+        self._pm.close_lane(workflow_id)
+        self._pm.advance_stage(workflow_id, WorkflowStage.SPEC_IN_PROGRESS)
+        log.info(f"[{workflow_id[:8]}] Discovery complete -> SPEC_IN_PROGRESS")
+        return discovery_output
+
+    # ── Spec / Plan / Task generation ─────────────────────────────────
+
     def run_spec_generation(
         self,
         workflow_id: str,
@@ -370,10 +456,31 @@ class WorkflowOrchestrator:
         )
 
         for phase in phases:
+            # Skip phases that already completed or failed — but check for
+            # inconsistencies (completed phase with non-terminal tasks).
+            if phase.status in (PhaseStatus.COMPLETED, PhaseStatus.FAILED):
+                phase_tasks = self._storage.get_tasks(phase.id)
+                has_interrupted = any(
+                    t.status not in (TaskStatus.PASSED, TaskStatus.BLOCKED)
+                    for t in phase_tasks
+                )
+                if has_interrupted:
+                    log.warning(
+                        f"[{workflow_id[:8]}] Phase '{phase.phase_title}' is "
+                        f"{phase.status.value} but has non-terminal tasks — reopening"
+                    )
+                    phase.status = PhaseStatus.ACTIVE
+                    phase.completed_at = None
+                    self._storage.save_phase(phase)
+                else:
+                    log.info(f"[{workflow_id[:8]}] Skipping phase '{phase.phase_title}' (already {phase.status.value})")
+                    continue
+
             # Activate phase
-            phase = transition_phase(phase, PhaseStatus.ACTIVE)
-            phase.started_at = _now()
-            self._storage.save_phase(phase)
+            if phase.status == PhaseStatus.PENDING:
+                phase = transition_phase(phase, PhaseStatus.ACTIVE)
+                phase.started_at = _now()
+                self._storage.save_phase(phase)
             self._event_log.append(
                 create_event(workflow_id, EventType.PHASE_STARTED, AgentRole.PM, {
                     "phase_id": phase.id,
@@ -385,10 +492,18 @@ class WorkflowOrchestrator:
             tasks = self._storage.get_tasks(phase.id)
 
             for task in tasks:
-                if task.status != TaskStatus.PENDING:
+                # Terminal states: skip
+                if task.status in (TaskStatus.PASSED, TaskStatus.BLOCKED):
                     if task.status == TaskStatus.BLOCKED:
                         has_blocked = True
+                    log.info(f"[{workflow_id[:8]}] Skipping task '{task.title}' (already {task.status.value})")
                     continue
+
+                # Interrupted states (IN_PROGRESS, READY_FOR_QA, QA_FAILED): reset for retry
+                if task.status != TaskStatus.PENDING:
+                    log.info(f"[{workflow_id[:8]}] Resuming interrupted task '{task.title}' (was {task.status.value})")
+                    task.status = TaskStatus.PENDING
+                    self._storage.save_task(task)
 
                 passed = self._run_task_dev_qa_loop(
                     workflow_id,

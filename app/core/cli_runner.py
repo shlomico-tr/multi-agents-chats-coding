@@ -10,10 +10,11 @@ from app.core.models import AgentRole
 
 # Default allowed tools per role when invoking claude CLI.
 _DEFAULT_ROLE_TOOLS: dict[AgentRole, list[str]] = {
+    AgentRole.DEVOPS: [],  # No restriction — needs MCP tools (Port, API discovery)
     AgentRole.DEV: ["Read", "Write", "Edit", "Bash"],
     AgentRole.QA: ["Read", "Bash"],
     AgentRole.PRODUCT: ["Read", "Write", "Edit", "Bash"],
-    AgentRole.ARCHITECT: ["Read", "Write", "Edit", "Bash"],
+    AgentRole.ARCHITECT: [],  # No restriction — needs MCP tools for API discovery
     AgentRole.PM: ["Read", "Write", "Edit", "Bash"],
 }
 
@@ -30,7 +31,7 @@ class CLIRunner:
     def __init__(
         self,
         allowed_tools: Optional[dict[AgentRole, list[str]]] = None,
-        timeout: int = 300,
+        timeout: Optional[int] = None,
     ) -> None:
         self.allowed_tools: dict[AgentRole, list[str]] = (
             allowed_tools if allowed_tools is not None else dict(_DEFAULT_ROLE_TOOLS)
@@ -78,6 +79,7 @@ class CLIRunner:
         role: AgentRole,
         context_files: Optional[list[str]] = None,
         tools_override: Optional[list[str]] = None,
+        cwd: Optional[str] = None,
     ) -> dict:
         """Build and execute a ``claude -p`` command with role-scoped tools.
 
@@ -89,6 +91,7 @@ class CLIRunner:
             role: Agent role — determines which tools are allowed.
             context_files: Optional list of file paths to include as context.
             tools_override: If provided, overrides the role's default tool list.
+            cwd: If provided, run the claude process in this directory.
 
         Returns:
             dict with keys: stdout, stderr, exit_code, duration_ms
@@ -96,7 +99,7 @@ class CLIRunner:
         import logging
         log = logging.getLogger("cli_runner")
 
-        args: list[str] = ["claude", "-p", "--output-format", "text"]
+        args: list[str] = ["claude", "-p", "--output-format", "text", "--dangerously-skip-permissions"]
 
         tools = tools_override or self.allowed_tools.get(role)
         if tools:
@@ -107,7 +110,7 @@ class CLIRunner:
             for fpath in context_files:
                 args.extend(["--file", fpath])
 
-        log.info(f"CLI exec: {' '.join(args[:6])}... (prompt={len(prompt)} chars)")
+        log.info(f"CLI exec: {' '.join(args[:6])}... (prompt={len(prompt)} chars, cwd={cwd})")
 
         start = time.monotonic()
         try:
@@ -117,6 +120,7 @@ class CLIRunner:
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
+                cwd=cwd,
             )
             duration_ms = int((time.monotonic() - start) * 1000)
             log.info(f"CLI done: exit={result.returncode}, duration={duration_ms}ms, stdout={len(result.stdout)} chars")
